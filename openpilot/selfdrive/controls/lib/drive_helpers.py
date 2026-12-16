@@ -33,7 +33,7 @@ PATH_ONE_SIDED_Y = 2.0         # m, mean |y| of a real corner (not a shake)
 PATH_LOOKAHEAD_S = 2.5         # s, timed lookahead used above 30 km/h
 PATH_CURV_X_MIN = 4.0          # m, near look while already in the corner
 PATH_CURV_X_MAX = 16.0         # m
-PATH_NEAR_TURN_MIN = 0.02      # 1/50 m; below this the near path is still straight
+PATH_NEAR_TURN_MIN = 0.08      # ~0.65 m at 4 m. 0.02 (~16 cm) still followed a 15 m UI lean.
 PATH_ACTION_OPPOSE = 0.015     # model turning the other way: keep action
 
 
