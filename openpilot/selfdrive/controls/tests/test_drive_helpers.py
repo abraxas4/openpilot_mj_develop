@@ -117,6 +117,7 @@ class TestPathSteer:
     for _ in range(PATH_STABLE_SAMPLES):
       out = helper.blend(model, v, action, model_updated=True)
     path_kappa = curvature_from_path_turn(xs, ys, v)
+    assert path_kappa is not None
     assert abs(out - path_kappa) < 1e-6
     assert abs(out) > abs(action)
 
@@ -127,6 +128,7 @@ class TestPathSteer:
     v = 15.0 * CV.KPH_TO_MS
     out = helper.blend(_Model(xs, ys), v, action, model_updated=True)
     path_kappa = curvature_from_path_turn(xs, ys, v)
+    assert path_kappa is not None
     assert abs(out - path_kappa) < 1e-6
     assert abs(out) > abs(action)
 

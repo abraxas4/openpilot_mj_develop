@@ -251,13 +251,26 @@ class HudRenderer(Widget):
     events_text = ", ".join(active_events) if active_events else "clear"
     blinker_text = f"{('L' if car_state.leftBlinker else '-')}{('R' if car_state.rightBlinker else '-')}"
 
+    mode_text = "mode    op " + self._format_flag(selfdrive_state.enabled)
+    mode_text += "  active " + self._format_flag(selfdrive_state.active)
+    mode_text += "  aol " + self._format_flag(frogpilot_car_state.alwaysOnLateralEnabled)
+    control_text = "control lat " + self._format_flag(car_control.latActive)
+    control_text += "  long " + self._format_flag(car_control.longActive)
+    control_text += "  gear " + self._format_gear(car_state.gearShifter)
+    driver_text = "driver  gas " + self._format_flag(car_state.gasPressed)
+    driver_text += "  brake " + self._format_flag(car_state.brakePressed)
+    driver_text += "  override " + self._format_flag(car_state.steeringPressed)
+    driver_text += "  blink " + blinker_text
+    mode_color = COLORS.GOOD if selfdrive_state.enabled else COLORS.WHITE_TRANSLUCENT
+    alert_color = COLORS.WARNING if active_events else COLORS.WHITE_TRANSLUCENT
+
     lines = [
       ("DRIVING LOG", COLORS.ACCENT),
-      (f"mode    op {self._format_flag(selfdrive_state.enabled)}  active {self._format_flag(selfdrive_state.active)}  aol {self._format_flag(frogpilot_car_state.alwaysOnLateralEnabled)}", COLORS.GOOD if selfdrive_state.enabled else COLORS.WHITE_TRANSLUCENT),
-      (f"control lat {self._format_flag(car_control.latActive)}  long {self._format_flag(car_control.longActive)}  gear {self._format_gear(car_state.gearShifter)}", COLORS.WHITE_TRANSLUCENT),
-      (f"driver  gas {self._format_flag(car_state.gasPressed)}  brake {self._format_flag(car_state.brakePressed)}  override {self._format_flag(car_state.steeringPressed)}  blink {blinker_text}", COLORS.WHITE_TRANSLUCENT),
+      (mode_text, mode_color),
+      (control_text, COLORS.WHITE_TRANSLUCENT),
+      (driver_text, COLORS.WHITE_TRANSLUCENT),
       (f"steer   angle {car_state.steeringAngleDeg:+.1f} deg  torque {car_state.steeringTorque:+.2f}", COLORS.WHITE_TRANSLUCENT),
-      (f"alerts  {self._truncate_text(events_text)}", COLORS.WARNING if active_events else COLORS.WHITE_TRANSLUCENT),
+      (f"alerts  {self._truncate_text(events_text)}", alert_color),
     ]
 
     panel_width = min(rect.width * 0.46, 620)
@@ -372,10 +385,11 @@ class HudRenderer(Widget):
     brake_text = f"BRK {('ON' if frogpilot_car_state.brakeLights else 'OFF')}"
     try:
       tpms = car_state.tpms
-      tpms_text = (
-        f"TPMS {self._format_tpms_value(tpms.fl)}/{self._format_tpms_value(tpms.fr)} "
-        f"{self._format_tpms_value(tpms.rl)}/{self._format_tpms_value(tpms.rr)}"
-      )
+      fl = self._format_tpms_value(tpms.fl)
+      fr = self._format_tpms_value(tpms.fr)
+      rl_psi = self._format_tpms_value(tpms.rl)
+      rr = self._format_tpms_value(tpms.rr)
+      tpms_text = f"TPMS {fl}/{fr} {rl_psi}/{rr}"
     except AttributeError:
       tpms_text = "TPMS --/-- --/--"
 

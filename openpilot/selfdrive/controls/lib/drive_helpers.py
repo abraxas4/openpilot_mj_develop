@@ -76,7 +76,7 @@ def path_lookahead_x(v_ego: float) -> float:
   """Distance along the UI path to steer toward.
 
   At/under 30 km/h this is PATH_STABLE_X (15 m), inside the onroad draw
-  range (10–100 m). Above 30 km/h, blend toward the timed lookahead.
+  range (10-100 m). Above 30 km/h, blend toward the timed lookahead.
   """
   timed = float(np.clip(v_ego * PATH_LOOKAHEAD_S, PATH_CURV_X_MIN, PATH_CURV_X_MAX))
   w = path_follow_weight(v_ego)

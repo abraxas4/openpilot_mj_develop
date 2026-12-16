@@ -279,11 +279,11 @@ class HudRenderer(Widget):
                       rl.Vector2(lx - ts.x / 2, ly - ts.y / 2), 48, 0, color)
 
     # fixed heading indicator (triangle at 12 o'clock)
-    rl.draw_triangle(
+    rl.draw_triangle_fan([
       rl.Vector2(cx + 12, cy - radius - 4),
       rl.Vector2(cx, cy - radius + 14),
       rl.Vector2(cx - 12, cy - radius - 4),
-      COLORS.WHITE)
+    ], 3, COLORS.WHITE)
 
     # bearing value in center
     bt = f"{bearing:03.0f}°"
@@ -298,10 +298,11 @@ class HudRenderer(Widget):
     brake_text = f"BRK {('ON' if frogpilot_car_state.brakeLights else 'OFF')}"
     try:
       tpms = car_state.tpms
-      tpms_text = (
-        f"TPMS {self._format_tpms_value(tpms.fl)}/{self._format_tpms_value(tpms.fr)} "
-        f"{self._format_tpms_value(tpms.rl)}/{self._format_tpms_value(tpms.rr)}"
-      )
+      fl = self._format_tpms_value(tpms.fl)
+      fr = self._format_tpms_value(tpms.fr)
+      rl_psi = self._format_tpms_value(tpms.rl)
+      rr = self._format_tpms_value(tpms.rr)
+      tpms_text = f"TPMS {fl}/{fr} {rl_psi}/{rr}"
     except AttributeError:
       tpms_text = "TPMS --/-- --/--"
 
