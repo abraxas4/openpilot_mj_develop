@@ -7,7 +7,8 @@ from openpilot.common.realtime import DT_CTRL, DT_MDL
 MIN_SPEED = 1.0
 CONTROL_N = 17
 CAR_ROTATION_RADIUS = 0.0
-# Highway / high-speed curvature cap. Low speed uses LOW_SPEED_MAX_CURVATURE.
+# Highway / high-speed curvature cap (a turn radius smaller than most cars can achieve).
+# Low speed uses LOW_SPEED_MAX_CURVATURE.
 MAX_CURVATURE = 0.2
 LOW_SPEED_MAX_CURVATURE = 0.35  # ~2.9 m radius; parking-lot / tight urban
 MAX_VEL_ERR = 5.0  # m/s
@@ -35,6 +36,9 @@ PATH_CURV_X_MAX = 16.0         # m
 PATH_NEAR_TURN_MIN = 0.08      # ~0.65 m at 4 m. 0.02 (~16 cm) still followed a 15 m UI lean.
 PATH_ACTION_OPPOSE = 0.015     # model turning the other way: keep action
 
+
+def should_stop(v_ego: float, a_target: float) -> bool:
+  return bool(v_ego < 0.3 and a_target < 0.1)
 
 def clamp(val, min_val, max_val):
   clamped_val = float(np.clip(val, min_val, max_val))
@@ -72,7 +76,7 @@ def path_lookahead_x(v_ego: float) -> float:
   """Distance along the UI path to steer toward.
 
   At/under 30 km/h this is PATH_STABLE_X (15 m), inside the onroad draw
-  range (10–100 m). Above 30 km/h, blend toward the timed lookahead.
+  range (10-100 m). Above 30 km/h, blend toward the timed lookahead.
   """
   timed = float(np.clip(v_ego * PATH_LOOKAHEAD_S, PATH_CURV_X_MIN, PATH_CURV_X_MAX))
   w = path_follow_weight(v_ego)
@@ -217,7 +221,7 @@ def clip_curvature(v_ego, prev_curvature, new_curvature, roll) -> tuple[float, b
   return float(new_curvature), limited_accel or limited_max_curv
 
 
-def get_accel_from_plan(speeds, accels, t_idxs, action_t=DT_MDL, vEgoStopping=0.3):
+def get_accel_from_plan(speeds, accels, t_idxs, action_t=DT_MDL):
   if len(speeds) == len(t_idxs):
     v_now = speeds[0]
     a_now = accels[0]
@@ -227,11 +231,8 @@ def get_accel_from_plan(speeds, accels, t_idxs, action_t=DT_MDL, vEgoStopping=0.
       v_target = np.interp(action_t, t_idxs, speeds)
     a_target = 2 * (v_target - v_now) / (action_t) - a_now
   else:
-    v_now = 0.0
-    v_target = 0.0
     a_target = 0.0
-  should_stop = (v_now < vEgoStopping and a_target < 0.1)
-  return a_target, should_stop
+  return a_target
 
 def curv_from_psis(psi_target, psi_rate, vego, action_t):
   vego = np.clip(vego, MIN_SPEED, np.inf)

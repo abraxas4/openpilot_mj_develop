@@ -1,6 +1,6 @@
-import pyray as rl
+import raylib_nb as rl
 import numpy as np
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 
 from openpilot.common.filter_simple import FirstOrderFilter, BounceFilter
 from openpilot.common.swaglog import cloudlog
@@ -40,7 +40,7 @@ class ScrollIndicator(Widget):
     self._content_size = content_size
     self._viewport = viewport
 
-  def _render(self, _):
+  def _render(self, _, /):
     # scale indicator width based on content size
     indicator_w = float(np.interp(self._content_size, [1000, 3000], [300, 100]))
 
@@ -69,7 +69,7 @@ class ScrollIndicator(Widget):
 
 class _Scroller(Widget):
   """Should use wrapper below to reduce boilerplate"""
-  def __init__(self, items: list[Widget], horizontal: bool = True, snap_items: bool = False, spacing: int = ITEM_SPACING,
+  def __init__(self, items: Sequence[Widget], horizontal: bool = True, snap_items: bool = False, spacing: int = ITEM_SPACING,
                pad: int = ITEM_SPACING, scroll_indicator: bool = True, edge_shadows: bool = True):
     super().__init__()
     self._items: list[Widget] = []
@@ -97,6 +97,7 @@ class _Scroller(Widget):
     self._scroll_enabled: bool | Callable[[], bool] = True
 
     self._show_scroll_indicator = scroll_indicator and self._horizontal
+    self.scroll_indicator_start_after: Widget | None = None
     self._scroll_indicator = ScrollIndicator()
     self._edge_shadows = edge_shadows and self._horizontal
 
@@ -130,10 +131,6 @@ class _Scroller(Widget):
       self.scroll_panel.set_offset(scroll_offset)
 
   @property
-  def is_auto_scrolling(self) -> bool:
-    return self._scrolling_to[0] is not None
-
-  @property
   def items(self) -> list[Widget]:
     return self._items
 
@@ -146,11 +143,11 @@ class _Scroller(Widget):
 
     # preserve original touch valid callback
     original_touch_valid_callback = item._touch_valid_callback
-    item.set_touch_valid_callback(lambda: self.scroll_panel.is_touch_valid() and self.enabled and not self._scrolling_to[2]
-                                          and not self.moving_items and (original_touch_valid_callback() if
-                                                                         original_touch_valid_callback else True))
+    item.set_touch_valid_callback(lambda: self._touch_valid() and self.scroll_panel.is_touch_valid()
+                                          and self.enabled and not self._scrolling_to[2] and not self.moving_items
+                                          and (original_touch_valid_callback() if original_touch_valid_callback else True))
 
-  def add_widgets(self, items: list[Widget]) -> None:
+  def add_widgets(self, items: Sequence[Widget]) -> None:
     for item in items:
       self.add_widget(item)
 
@@ -332,7 +329,7 @@ class _Scroller(Widget):
     else:
       item.render()
 
-  def _render(self, _):
+  def _render(self, _, /):
     rl.begin_scissor_mode(int(self._rect.x), int(self._rect.y),
                           int(self._rect.width), int(self._rect.height))
 
@@ -364,7 +361,14 @@ class _Scroller(Widget):
 
     # Draw scroll indicator on top of edge shadows
     if self._show_scroll_indicator and len(self._visible_items) > 0:
-      self._scroll_indicator.update(self._scroll_offset, self._content_size, self._rect)
+      viewport = self._rect
+      if self.scroll_indicator_start_after is not None:
+        offset = min(self._rect.width, max(0.0, self.scroll_indicator_start_after.rect.x
+                                           + self.scroll_indicator_start_after.rect.width
+                                           + self._spacing - self._rect.x))
+        viewport = rl.Rectangle(self._rect.x + offset, self._rect.y, self._rect.width - offset, self._rect.height)
+
+      self._scroll_indicator.update(self._scroll_offset, self._content_size, viewport)
       self._scroll_indicator.render()
 
   def show_event(self):
@@ -397,7 +401,11 @@ class Scroller(Widget):
     # pass down enabled to child widget for nav stack
     self._scroller.set_enabled(lambda: self.enabled)
 
-  def _render(self, _):
+  def set_touch_valid_callback(self, touch_callback: Callable[[], bool]) -> None:
+    super().set_touch_valid_callback(touch_callback)
+    self._scroller.set_touch_valid_callback(touch_callback)
+
+  def _render(self, _, /):
     self._scroller.render(self._rect)
 
 
