@@ -47,7 +47,6 @@ class SimulatorBridge(ABC):
     self.high_quality = high_quality
 
     self._exit_event: threading.Event | None = None
-    self._threads = []
     self._keep_alive = True
     self.started = Value('i', False)
     signal.signal(signal.SIGTERM, self._on_shutdown)
@@ -94,7 +93,7 @@ Ignition: {self.simulator_state.ignition} Engaged: {self.simulator_state.is_enga
     """)
 
   @abstractmethod
-  def spawn_world(self, q: Queue) -> World:
+  def spawn_world(self, q: Queue, /) -> World:
     pass
 
   def _run(self, q: Queue):
