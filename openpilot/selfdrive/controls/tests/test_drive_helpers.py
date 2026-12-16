@@ -148,6 +148,20 @@ class TestPathSteer:
     out = helper.blend(_Model(xs, ys), v, action, model_updated=True)
     assert abs(out - action) < 1e-9
 
+  def test_small_near_offset_does_not_follow_far_ui(self):
+    # Last-route case: ~0.4 m at 4 m, large left at 15 m. That is not
+    # "already in the corner" — keep action instead of cutting left.
+    xs = np.linspace(0.0, 30.0, 31)
+    ys = np.where(xs < 4.0, 0.44 * xs / 4.0, 0.44 + (11.5 - 0.44) * (xs - 4.0) / 11.0)
+    v = 6.5 * CV.KPH_TO_MS
+    k_near = curvature_from_path_xy(xs, ys, 4.0)
+    assert k_near is not None
+    assert abs(k_near) < PATH_NEAR_TURN_MIN
+    helper = PathSteerHelper()
+    action = 0.0
+    out = helper.blend(_Model(xs, ys), v, action, model_updated=True)
+    assert abs(out - action) < 1e-9
+
   def test_opposing_action_keeps_action(self):
     # Nearby left-turn path, but the model is steering the other way
     # (adjacent car). Do not override into the cut.
