@@ -13,6 +13,7 @@ from openpilot.common.swaglog import cloudlog
 from opendbc.car.car_helpers import interfaces
 from opendbc.car.vehicle_model import VehicleModel
 from openpilot.selfdrive.controls.lib.drive_helpers import PathSteerHelper, clip_curvature
+from openpilot.selfdrive.controls.lib.nav_lateral_assist import NavLateralAssist
 from openpilot.selfdrive.controls.lib.latcontrol import LatControl
 from openpilot.selfdrive.controls.lib.latcontrol_pid import LatControlPID
 from openpilot.selfdrive.controls.lib.latcontrol_angle import LatControlAngle, STEER_ANGLE_SATURATION_THRESHOLD
@@ -46,13 +47,15 @@ class Controls:
 
     self.sm = messaging.SubMaster(['lateralDelay', 'vehicleParameters', 'lateralTorqueParameters', 'modelV2', 'selfdriveState',
                                    'extrinsicsCalibration', 'deviceMotion', 'longitudinalPlan', 'lateralManeuverPlan', 'carState', 'carOutput',
-                                   'driverMonitoringState', 'onroadEvents', 'driverAssistance', 'frogpilotCarState'], poll='selfdriveState')
+                                   'driverMonitoringState', 'onroadEvents', 'driverAssistance', 'frogpilotCarState',
+                                   'navInstruction', 'navRoute', 'gpsLocation', 'gpsLocationExternal'], poll='selfdriveState')
     self.pm = messaging.PubMaster(['carControl', 'controlsState'])
 
     self.steer_limited_by_safety = False
     self.curvature = 0.0
     self.desired_curvature = 0.0
     self.path_steer = PathSteerHelper()
+    self.nav_assist = NavLateralAssist(self.params)
     self.aol_standstill_frames = 0
     self.aol_high_speed_temp_event_active = False
     self.aol_temp_fault_frames = 0
@@ -176,13 +179,19 @@ class Controls:
     # Reset desired curvature to current to avoid violating the limits on engage
     if self.sm.valid['lateralManeuverPlan']:
       new_desired_curvature = self.sm['lateralManeuverPlan'].desiredCurvature if CC.latActive else self.curvature
+      self.nav_assist.reset()
     else:
       action_curvature = model_v2.action.desiredCurvature if CC.latActive else self.curvature
       if CC.latActive:
         new_desired_curvature = self.path_steer.blend(model_v2, CS.vEgo, action_curvature,
                                                       model_updated=self.sm.updated['modelV2'])
+        # Comma-nav assist: bias toward upcoming navInstruction / navRoute while a
+        # destination is set. Still passes through clip_curvature below.
+        new_desired_curvature = self.nav_assist.blend(new_desired_curvature, CS.vEgo, self.sm,
+                                                      lat_active=True)
       else:
         self.path_steer.reset()
+        self.nav_assist.reset()
         new_desired_curvature = action_curvature
     self.desired_curvature, curvature_limited = clip_curvature(CS.vEgo, self.desired_curvature, new_desired_curvature, lp.roll)
     lat_delay = self.sm["lateralDelay"].lateralDelay + LAT_SMOOTH_SECONDS
