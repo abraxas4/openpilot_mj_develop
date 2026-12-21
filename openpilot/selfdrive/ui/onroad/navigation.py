@@ -19,7 +19,7 @@ from openpilot.system.ui.widgets import Widget
 from openpilot.system.ui.widgets.label import UnifiedLabel, gui_label
 
 # Sized for the 2160x1080 3X screen: large enough to read while driving, small enough to leave
-# the top-right NAV icon and bottom driver-monitoring circle free.
+# the bottom-right NAV controls free and clear of top-right HUD debug text (BRK/TPMS).
 PANEL_WIDTH = 380
 PANEL_HEIGHT = 500
 STALE_SECONDS = 3
@@ -27,6 +27,10 @@ MARKER_MARGIN = 18  # pixels kept below the ego so its marker stays visible
 HEADER_H = 110
 FOOTER_H = 56
 MAP_PAD = 12
+# Match hud_renderer._draw_debug_info: y = rect.y + 185, two lines at +38.
+DEBUG_INFO_TOP = 185
+DEBUG_INFO_LINE_H = 38
+DEBUG_INFO_LINES = 2
 
 # Recolor the model's grayscale frame for people: dim the white roads and make the grey route pop.
 MAP_COLORS = np.repeat(np.round(np.arange(256) * 0.45).astype(np.uint8)[:, None], 3, axis=1)
@@ -60,13 +64,13 @@ class NavigationPanel(Widget):
     return bool(rl.check_collision_point_rec(rl.Vector2(mouse_pos.x, mouse_pos.y), self._rect))
 
   def layout_in(self, content_rect: rl.Rectangle) -> None:
-    """Place below the top-right NAV icon and above the bottom DM circle."""
+    """Place above the bottom-right NAV controls, clear of top-right debug text."""
+    debug_clearance = DEBUG_INFO_TOP + DEBUG_INFO_LINES * DEBUG_INFO_LINE_H + MARGIN
     nav_clearance = MARGIN + UI_BORDER_SIZE + BTN_SIZE + MARGIN
-    dm_clearance = UI_BORDER_SIZE + BTN_SIZE + MARGIN
-    max_h = max(220.0, content_rect.height - nav_clearance - dm_clearance)
+    max_h = max(220.0, content_rect.height - debug_clearance - nav_clearance)
     height = min(PANEL_HEIGHT, max_h)
     x = content_rect.x + content_rect.width - PANEL_WIDTH - MARGIN
-    y = content_rect.y + nav_clearance
+    y = content_rect.y + content_rect.height - nav_clearance - height
     self.set_rect(rl.Rectangle(x, y, PANEL_WIDTH, height))
 
   def _update_state(self):

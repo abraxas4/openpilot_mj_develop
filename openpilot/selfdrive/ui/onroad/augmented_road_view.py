@@ -94,7 +94,7 @@ class AugmentedRoadView(CameraView):
     self.alert_renderer.render(self._content_rect)
     self.driver_state_renderer.render(self._content_rect)
 
-    # Map + turn guidance (right side, below NAV icon / above DM)
+    # Map + turn guidance (right side, above bottom NAV controls / below debug text)
     show_navigation = self._show_navigation()
     self._navigation.set_visible(show_navigation)
     if show_navigation:

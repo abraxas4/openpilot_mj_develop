@@ -25,7 +25,7 @@ BG_COLOR = rl.Color(0, 0, 0, 160)
 
 
 class NavControlSwitches(Widget):
-  """Two finger-friendly toggles placed left of the top-right NAV destination icon."""
+  """Two finger-friendly toggles placed left of the bottom-right NAV destination icon."""
 
   def __init__(self, params: Params | None = None):
     super().__init__()
@@ -44,9 +44,9 @@ class NavControlSwitches(Widget):
     return bool(rl.check_collision_point_rec(rl.Vector2(mouse_pos.x, mouse_pos.y), self._rect))
 
   def layout_in(self, content_rect: rl.Rectangle) -> None:
-    # Sit immediately left of the NAV destination icon (same top margin).
+    # Sit immediately left of the NAV destination icon (same bottom margin).
     nav_x = content_rect.x + content_rect.width - BTN_SIZE - MARGIN
-    nav_y = content_rect.y + MARGIN + UI_BORDER_SIZE
+    nav_y = content_rect.y + content_rect.height - BTN_SIZE - MARGIN - UI_BORDER_SIZE
     x = nav_x - MARGIN - self._rect.width
     y = nav_y + max(0, (BTN_SIZE - self._rect.height) / 2)
     self.set_rect(rl.Rectangle(x, y, self._rect.width, self._rect.height))

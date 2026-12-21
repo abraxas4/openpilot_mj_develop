@@ -215,9 +215,9 @@ class NavDestinationButton(Widget):
     return bool(rl.check_collision_point_rec(rl.Vector2(mouse_pos.x, mouse_pos.y), self._rect))
 
   def layout_in(self, content_rect: rl.Rectangle) -> None:
-    # Top-right: opposite the bottom driver-monitoring icon, easy finger reach while driving.
+    # Bottom-right: clears top-right HUD debug text; LHD DM sits bottom-left.
     x = content_rect.x + content_rect.width - BTN_SIZE - MARGIN
-    y = content_rect.y + MARGIN + UI_BORDER_SIZE
+    y = content_rect.y + content_rect.height - BTN_SIZE - MARGIN - UI_BORDER_SIZE
     self.set_rect(rl.Rectangle(x, y, BTN_SIZE, BTN_SIZE))
 
   def _on_click(self):
