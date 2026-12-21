@@ -4,6 +4,11 @@ Implements 두벌식-style composition over compatibility jamo (U+3131..U+318E).
 """
 from __future__ import annotations
 
+# Bundled NotoSansCJKkr-Regular.otf is a translation subset (Hangul syllables only,
+# no compatibility jamo). unifont.otf already ships with openpilot and covers the
+# jamo used as Hangul keyboard labels plus the full syllable block for typed text.
+HANGUL_UI_FONT = "unifont.otf"
+
 # Leading consonants (초성), vowels (중성), trailing consonants (종성; index 0 = none).
 CHOSEONG = "ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ"
 JUNGSEONG = "ㅏㅐㅑㅒㅓㅔㅕㅖㅗㅘㅙㅚㅛㅜㅝㅞㅟㅠㅡㅢㅣ"
@@ -54,7 +59,7 @@ def is_hangul_syllable(ch: str) -> bool:
   return len(ch) == 1 and ("\uAC00" <= ch <= "\uD7A3")
 
 
-def contains_hangul(text: str) -> bool:
+def contains_hangul(text: str | None) -> bool:
   return any(is_jamo(c) or is_hangul_syllable(c) for c in (text or ""))
 
 
