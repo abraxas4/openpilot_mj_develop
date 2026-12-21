@@ -4,11 +4,12 @@ from openpilot.cereal import log
 from openpilot.cereal.visionipc import VisionStreamType
 from openpilot.selfdrive.ui import UI_BORDER_SIZE
 from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
-from openpilot.selfdrive.ui.onroad.alert_renderer import AlertRenderer
+from openpilot.selfdrive.ui.onroad.alert_renderer import AlertRenderer, get_alert
 from openpilot.selfdrive.ui.onroad.driver_state import DriverStateRenderer
 from openpilot.selfdrive.ui.onroad.hud_renderer import HudRenderer
 from openpilot.selfdrive.ui.onroad.model_renderer import ModelRenderer
 from openpilot.selfdrive.ui.onroad.nav_destination_button import NavDestinationButton
+from openpilot.selfdrive.ui.onroad.navigation import NavigationPanel
 from openpilot.selfdrive.ui.onroad.cameraview import CameraView
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.common.transformations.camera import DEVICE_CAMERAS, DeviceCameraConfig, view_frame_from_device_frame
@@ -49,6 +50,11 @@ class AugmentedRoadView(CameraView):
     self.alert_renderer = AlertRenderer()
     self.driver_state_renderer = DriverStateRenderer()
     self._nav_destination_button = self._child(NavDestinationButton())
+    self._navigation = self._child(NavigationPanel())
+
+  def _show_navigation(self) -> bool:
+    # Match mici: show while nav is enabled with a destination, hide under alerts.
+    return bool(ui_state.navigation_enabled and ui_state.nav_destination_set and get_alert(ui_state.sm) is None)
 
   def _render(self, rect):
     # Only render when system is started to avoid invalid data access
@@ -86,7 +92,14 @@ class AugmentedRoadView(CameraView):
     self.alert_renderer.render(self._content_rect)
     self.driver_state_renderer.render(self._content_rect)
 
-    # Destination set/clear icon (finger-reachable while driving)
+    # Map + turn guidance (right side, below NAV icon / above DM)
+    show_navigation = self._show_navigation()
+    self._navigation.set_visible(show_navigation)
+    if show_navigation:
+      self._navigation.layout_in(self._content_rect)
+      self._navigation.render(self._navigation.rect)
+
+    # Destination set/clear icon (finger-reachable while driving; drawn last so it stays on top)
     self._nav_destination_button.layout_in(self._content_rect)
     self._nav_destination_button.render(self._nav_destination_button.rect)
 
@@ -97,8 +110,10 @@ class AugmentedRoadView(CameraView):
     self._draw_border(rect)
 
   def _handle_mouse_press(self, mouse_pos):
-    # Let the NAV icon handle its own taps without toggling the sidebar.
+    # Let the NAV icon / nav panel handle their own taps without toggling the sidebar.
     if self._nav_destination_button.contains_point(mouse_pos):
+      return
+    if self._navigation.contains_point(mouse_pos):
       return
     if self._click_callback is not None:
       self._click_callback()
@@ -215,6 +230,12 @@ class AugmentedRoadView(CameraView):
     self.model_renderer.set_transform(video_transform @ calib_transform)
 
     return self._cached_matrix
+
+  def close(self):
+    navigation = getattr(self, '_navigation', None)
+    if navigation is not None:
+      navigation.close()
+    super().close()
 
 
 if __name__ == "__main__":
