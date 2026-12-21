@@ -76,11 +76,12 @@ class _SM:
 
 
 class TestManeuverMapping:
-  def test_left_right_modifiers(self):
-    assert maneuver_direction('turn', 'left') == 1.0
-    assert maneuver_direction('turn', 'right') == -1.0
-    assert maneuver_direction('fork', 'slight left') == 1.0
-    assert maneuver_direction('off ramp', 'sharp right') == -1.0
+  def test_left_right_modifiers_match_curvature_sign(self):
+    # desiredCurvature / model path y: positive = right (see nav_lateral_assist docstring).
+    assert maneuver_direction('turn', 'right') == 1.0
+    assert maneuver_direction('turn', 'left') == -1.0
+    assert maneuver_direction('off ramp', 'sharp right') == 1.0
+    assert maneuver_direction('fork', 'slight left') == -1.0
     assert maneuver_direction('turn', 'straight') == 0.0
     assert maneuver_direction('arrive', 'right') == 0.0
 
@@ -128,19 +129,22 @@ class TestNavLateralAssist:
     sm = _SM(instruction=_Instr(modifier='right', distance=30.0), nav_valid=False)
     assert assist.blend(0.0, 12.0, sm, lat_active=True) == 0.0
 
-  def test_right_turn_biases_negative_curvature(self):
+  def test_right_turn_biases_positive_curvature(self):
+    # Log convention: right turn -> positive desiredCurvature.
     assist = NavLateralAssist(_Params(destination={'latitude': 1, 'longitude': 2}))
     sm = _SM(instruction=_Instr(mtype='turn', modifier='right', distance=15.0))
     out = assist.blend(0.0, 12.0, sm, lat_active=True)
-    assert out < 0.0
+    assert out > 0.0
     assert assist.active
     assert abs(out) <= NAV_MAX_BIAS_CURVATURE + 1e-9
 
-  def test_left_turn_biases_positive_curvature(self):
+  def test_left_turn_biases_negative_curvature(self):
+    # Log convention: left turn -> negative desiredCurvature.
     assist = NavLateralAssist(_Params(destination={'latitude': 1, 'longitude': 2}))
     sm = _SM(instruction=_Instr(mtype='turn', modifier='left', distance=15.0))
     out = assist.blend(0.0, 12.0, sm, lat_active=True)
-    assert out > 0.0
+    assert out < 0.0
+    assert assist.active
 
   def test_far_maneuver_no_bias(self):
     assist = NavLateralAssist(_Params(destination={'latitude': 1, 'longitude': 2}))
@@ -150,8 +154,17 @@ class TestNavLateralAssist:
   def test_does_not_oppose_strong_model_turn(self):
     assist = NavLateralAssist(_Params(destination={'latitude': 1, 'longitude': 2}))
     sm = _SM(instruction=_Instr(mtype='turn', modifier='right', distance=15.0))
-    # Model already turning hard left; keep it.
-    assert assist.blend(0.05, 12.0, sm, lat_active=True) == 0.05
+    # Right-nav bias is positive; model already turning hard left (negative) -> keep model.
+    assert assist.blend(-0.05, 12.0, sm, lat_active=True) == -0.05
+    assert not assist.active
+
+  def test_same_side_model_turn_adds_bias(self):
+    assist = NavLateralAssist(_Params(destination={'latitude': 1, 'longitude': 2}))
+    sm = _SM(instruction=_Instr(mtype='turn', modifier='right', distance=15.0))
+    # Model already turning right; assist may add further positive bias.
+    out = assist.blend(0.01, 12.0, sm, lat_active=True)
+    assert out > 0.01
+    assert assist.active
 
   def test_lat_inactive_passthrough(self):
     assist = NavLateralAssist(_Params(destination={'latitude': 1, 'longitude': 2}))
@@ -160,12 +173,20 @@ class TestNavLateralAssist:
 
 
 class TestRouteGeometry:
-  def test_enu_to_vehicle_forward(self):
-    # Bearing east (90): east meters become forward.
+  def test_enu_to_vehicle_forward_and_right(self):
+    # Bearing east (90): east meters become forward; north is left -> negative y (y-right).
     pts = np.array([[10.0, 0.0], [20.0, 5.0]])
     veh = enu_to_vehicle(pts, 90.0)
     assert abs(veh[0, 0] - 10.0) < 1e-6
     assert abs(veh[0, 1] - 0.0) < 1e-6
+    assert veh[1, 1] < 0.0  # +north while heading east = left = negative y
+
+  def test_enu_to_vehicle_right_is_positive_y(self):
+    # Bearing north (0): east is right -> positive y.
+    pts = np.array([[5.0, 10.0]])  # east, north
+    veh = enu_to_vehicle(pts, 0.0)
+    assert abs(veh[0, 0] - 10.0) < 1e-6  # forward = north
+    assert abs(veh[0, 1] - 5.0) < 1e-6   # right = east
 
   def test_route_path_builds_ahead(self):
     # Short eastbound route from origin, car facing east.
@@ -176,17 +197,29 @@ class TestRouteGeometry:
     assert xs[-1] > xs[0]
     assert abs(float(np.mean(ys))) < 5.0
 
-  def test_route_bias_when_no_maneuver(self):
-    # Curving route to the left (north) while heading east.
-    route = [(0.0, 0.0), (0.0002, 0.0), (0.0004, 0.00005), (0.0006, 0.00015), (0.0008, 0.0003)]
+  def test_route_to_right_biases_positive_curvature(self):
+    # Heading east; early bend south (right of vehicle). Expect positive route bias.
+    # Lon/lat steps keep lateral y within the route lookahead so curvature is above min.
+    route = [(0.0, 0.0), (0.00008, -0.000018), (0.00016, -0.000042), (0.00028, -0.00006), (0.00045, -0.000072)]
     assist = NavLateralAssist(_Params(destination={'latitude': 0, 'longitude': 0.001}))
-    # Straight / far instruction so maneuver bias is zero; route cue can apply.
     sm = _SM(
       instruction=_Instr(mtype='turn', modifier='straight', distance=200.0),
       route=_Route(route),
       gps=_Gps(0.0, 0.0, 90.0),
     )
     out = assist.blend(0.0, 10.0, sm, lat_active=True)
-    # Left bend in vehicle frame -> non-negative assist (may be zero if curvature soft).
-    assert out >= -1e-9
+    assert out > 0.0
+    assert abs(out) <= NAV_MAX_BIAS_CURVATURE + 1e-9
+
+  def test_route_to_left_biases_negative_curvature(self):
+    # Heading east; early bend north (left of vehicle). Expect negative route bias.
+    route = [(0.0, 0.0), (0.00008, 0.000018), (0.00016, 0.000042), (0.00028, 0.00006), (0.00045, 0.000072)]
+    assist = NavLateralAssist(_Params(destination={'latitude': 0, 'longitude': 0.001}))
+    sm = _SM(
+      instruction=_Instr(mtype='turn', modifier='straight', distance=200.0),
+      route=_Route(route),
+      gps=_Gps(0.0, 0.0, 90.0),
+    )
+    out = assist.blend(0.0, 10.0, sm, lat_active=True)
+    assert out < 0.0
     assert abs(out) <= NAV_MAX_BIAS_CURVATURE + 1e-9

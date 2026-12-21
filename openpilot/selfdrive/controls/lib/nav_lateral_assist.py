@@ -1,5 +1,19 @@
 """Comma-nav assisted lateral bias for supervised following.
 
+Curvature sign convention (DO NOT "fix" without new log evidence):
+  The bias from this module is ADDED to model/action desiredCurvature in
+  controlsd. On this branch that curvature is POSITIVE TO THE RIGHT
+  (negative = left), matching modelV2.position.y and measured steering.
+
+  Drive evidence (route 00000400--1bbbaf6b28, device on 8c022d612):
+  - Right turn 20:08:51-55 KST: controls curvature +0.096, model
+    desiredCurvature +0.070, model path y +7.2, steering angle ~-166 deg.
+  - Left turn 20:06:05-09 KST: controls curvature -0.038, model path y -2.1.
+  - Left turn 20:09:49-54 KST: controls curvature -0.096, model path y -4.8.
+  An earlier y-left assumption here made right-turn bias NEGATIVE and pushed
+  steering the wrong way. Tests encode positive=right; flipping signs again
+  must fail those tests.
+
 Uses navd outputs (NavDestination, navInstruction, navRoute) — not stock
 turn-by-turn CAN. Activation requires NavLateralAssistEnabled (default on), a
 set destination, and valid navInstruction. Bias is applied to desired curvature
@@ -66,7 +80,10 @@ _LATERAL_TYPES = {
 
 
 def maneuver_direction(maneuver_type: str, maneuver_modifier: str) -> float:
-  """Signed lateral direction: +1 left, -1 right, 0 none (openpilot y-left)."""
+  """Signed lateral direction for curvature bias: +1 right, -1 left, 0 none.
+
+  Matches desiredCurvature / model path y (positive = right). See module docstring.
+  """
   mtype = (maneuver_type or '').strip().lower()
   mod = (maneuver_modifier or '').strip().lower()
   # Arrival / departure banners are not lateral cues.
@@ -74,9 +91,9 @@ def maneuver_direction(maneuver_type: str, maneuver_modifier: str) -> float:
     return 0.0
   if mtype and mtype not in _LATERAL_TYPES and mod not in _LEFT and mod not in _RIGHT:
     return 0.0
-  if mod in _LEFT:
-    return 1.0
   if mod in _RIGHT:
+    return 1.0
+  if mod in _LEFT:
     return -1.0
   return 0.0
 
@@ -127,12 +144,16 @@ def curvature_from_path_xy(xs, ys, lookahead_x: float) -> float | None:
 
 
 def enu_to_vehicle(east_north: np.ndarray, bearing_deg: float) -> np.ndarray:
-  """(N,2) east/north meters -> vehicle frame (x forward, y left)."""
+  """(N,2) east/north meters -> vehicle frame (x forward, y right).
+
+  y-right so curvature_from_path_xy (2*y/(x^2+y^2)) matches desiredCurvature
+  (positive = right). See module docstring.
+  """
   heading = np.radians(bearing_deg)
   s, c = np.sin(heading), np.cos(heading)
   east, north = east_north[:, 0], east_north[:, 1]
   x = east * s + north * c
-  y = -east * c + north * s
+  y = east * c - north * s
   return np.column_stack((x, y))
 
 
