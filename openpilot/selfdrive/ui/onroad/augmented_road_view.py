@@ -8,6 +8,7 @@ from openpilot.selfdrive.ui.onroad.alert_renderer import AlertRenderer, get_aler
 from openpilot.selfdrive.ui.onroad.driver_state import DriverStateRenderer
 from openpilot.selfdrive.ui.onroad.hud_renderer import HudRenderer
 from openpilot.selfdrive.ui.onroad.model_renderer import ModelRenderer
+from openpilot.selfdrive.ui.onroad.nav_control_switches import NavControlSwitches
 from openpilot.selfdrive.ui.onroad.nav_destination_button import NavDestinationButton
 from openpilot.selfdrive.ui.onroad.navigation import NavigationPanel
 from openpilot.selfdrive.ui.onroad.cameraview import CameraView
@@ -50,6 +51,7 @@ class AugmentedRoadView(CameraView):
     self.alert_renderer = AlertRenderer()
     self.driver_state_renderer = DriverStateRenderer()
     self._nav_destination_button = self._child(NavDestinationButton())
+    self._nav_control_switches = self._child(NavControlSwitches())
     self._navigation = self._child(NavigationPanel())
 
   def _show_navigation(self) -> bool:
@@ -99,8 +101,10 @@ class AugmentedRoadView(CameraView):
       self._navigation.layout_in(self._content_rect)
       self._navigation.render(self._navigation.rect)
 
-    # Destination set/clear icon (finger-reachable while driving; drawn last so it stays on top)
+    # GEN/USE switches + destination icon (drawn last so they stay reachable)
     self._nav_destination_button.layout_in(self._content_rect)
+    self._nav_control_switches.layout_in(self._content_rect)
+    self._nav_control_switches.render(self._nav_control_switches.rect)
     self._nav_destination_button.render(self._nav_destination_button.rect)
 
     # End clipping region
@@ -110,8 +114,10 @@ class AugmentedRoadView(CameraView):
     self._draw_border(rect)
 
   def _handle_mouse_press(self, mouse_pos):
-    # Let the NAV icon / nav panel handle their own taps without toggling the sidebar.
+    # Let nav controls handle their own taps without toggling the sidebar.
     if self._nav_destination_button.contains_point(mouse_pos):
+      return
+    if self._nav_control_switches.contains_point(mouse_pos):
       return
     if self._navigation.contains_point(mouse_pos):
       return

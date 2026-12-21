@@ -36,13 +36,19 @@ class _Gps:
 
 
 class _Params:
-  def __init__(self, destination=None):
+  def __init__(self, destination=None, assist_enabled=True):
     self._destination = destination
+    self._assist_enabled = assist_enabled
 
   def get(self, key):
     if key == 'NavDestination':
       return self._destination
     return None
+
+  def get_bool(self, key):
+    if key == 'NavLateralAssistEnabled':
+      return self._assist_enabled
+    return False
 
 
 class _SM:
@@ -108,6 +114,12 @@ class TestNavLateralAssist:
   def test_inactive_without_destination(self):
     assist = NavLateralAssist(_Params(destination=None))
     sm = _SM(instruction=_Instr(modifier='right', distance=30.0))
+    assert assist.blend(0.0, 12.0, sm, lat_active=True) == 0.0
+    assert not assist.active
+
+  def test_inactive_when_assist_disabled(self):
+    assist = NavLateralAssist(_Params(destination={'latitude': 1, 'longitude': 2}, assist_enabled=False))
+    sm = _SM(instruction=_Instr(mtype='turn', modifier='right', distance=15.0))
     assert assist.blend(0.0, 12.0, sm, lat_active=True) == 0.0
     assert not assist.active
 

@@ -1,0 +1,98 @@
+"""Onroad Generation / Use switches for navigation on the comma 3X driving screen.
+
+GEN  -> NavigationEnabled (starts/stops navd+mapsd; route, guidance, map)
+USE  -> NavLateralAssistEnabled (gates nav lateral steering assist)
+"""
+from __future__ import annotations
+
+import raylib_nb as rl
+
+from openpilot.common.params import Params
+from openpilot.selfdrive.ui import UI_BORDER_SIZE
+from openpilot.selfdrive.ui.onroad.nav_destination_button import BTN_SIZE, MARGIN
+from openpilot.selfdrive.ui.ui_state import ui_state
+from openpilot.system.ui.lib.application import FontWeight, MousePos, gui_app
+from openpilot.system.ui.lib.text_measure import measure_text_cached
+from openpilot.system.ui.widgets import Widget
+from openpilot.system.ui.widgets.toggle import Toggle, WIDTH as TOGGLE_W, HEIGHT as TOGGLE_H
+
+LABEL_GAP = 8
+ROW_GAP = 10
+LABEL_FONT = 28
+ACTIVE_COLOR = rl.Color(128, 216, 166, 255)
+INACTIVE_COLOR = rl.Color(180, 180, 180, 255)
+BG_COLOR = rl.Color(0, 0, 0, 160)
+
+
+class NavControlSwitches(Widget):
+  """Two finger-friendly toggles placed left of the top-right NAV destination icon."""
+
+  def __init__(self, params: Params | None = None):
+    super().__init__()
+    self._params = params if params is not None else Params()
+    self._font = gui_app.font(FontWeight.BOLD)
+    self._gen = Toggle(initial_state=self._params.get_bool("NavigationEnabled"), callback=self._on_gen)
+    self._use = Toggle(initial_state=self._params.get_bool("NavLateralAssistEnabled"), callback=self._on_use)
+    # Label column + toggle; height covers both rows next to the NAV icon.
+    label_w = 70
+    width = label_w + LABEL_GAP + TOGGLE_W
+    height = 2 * TOGGLE_H + ROW_GAP
+    self._label_w = label_w
+    self.set_rect(rl.Rectangle(0, 0, width, height))
+
+  def contains_point(self, mouse_pos: MousePos) -> bool:
+    return bool(rl.check_collision_point_rec(rl.Vector2(mouse_pos.x, mouse_pos.y), self._rect))
+
+  def layout_in(self, content_rect: rl.Rectangle) -> None:
+    # Sit immediately left of the NAV destination icon (same top margin).
+    nav_x = content_rect.x + content_rect.width - BTN_SIZE - MARGIN
+    nav_y = content_rect.y + MARGIN + UI_BORDER_SIZE
+    x = nav_x - MARGIN - self._rect.width
+    y = nav_y + max(0, (BTN_SIZE - self._rect.height) / 2)
+    self.set_rect(rl.Rectangle(x, y, self._rect.width, self._rect.height))
+
+  def _sync_from_params(self):
+    # Mirror Settings / other writers so the onroad controls stay consistent.
+    gen = self._params.get_bool("NavigationEnabled")
+    use = self._params.get_bool("NavLateralAssistEnabled")
+    if self._gen.get_state() != gen:
+      self._gen.set_state(gen)
+    if self._use.get_state() != use:
+      self._use.set_state(use)
+    ui_state.navigation_enabled = gen
+    ui_state.nav_lateral_assist_enabled = use
+
+  def _on_gen(self, state: bool):
+    self._params.put_bool("NavigationEnabled", state, block=True)
+    ui_state.navigation_enabled = state
+
+  def _on_use(self, state: bool):
+    self._params.put_bool("NavLateralAssistEnabled", state, block=True)
+    ui_state.nav_lateral_assist_enabled = state
+
+  def _draw_label(self, text: str, rect: rl.Rectangle, on: bool):
+    color = ACTIVE_COLOR if on else INACTIVE_COLOR
+    size = measure_text_cached(self._font, text, LABEL_FONT)
+    rl.draw_text_ex(
+      self._font,
+      text,
+      rl.Vector2(rect.x + (rect.width - size.x) / 2, rect.y + (rect.height - size.y) / 2),
+      LABEL_FONT,
+      0,
+      color,
+    )
+
+  def _render(self, rect: rl.Rectangle):
+    self._sync_from_params()
+    rl.draw_rectangle_rounded(rect, 0.12, 8, BG_COLOR)
+
+    gen_y = rect.y
+    use_y = rect.y + TOGGLE_H + ROW_GAP
+    label_rect_gen = rl.Rectangle(rect.x, gen_y, self._label_w, TOGGLE_H)
+    label_rect_use = rl.Rectangle(rect.x, use_y, self._label_w, TOGGLE_H)
+    self._draw_label("GEN", label_rect_gen, self._gen.get_state())
+    self._draw_label("USE", label_rect_use, self._use.get_state())
+
+    toggle_x = rect.x + self._label_w + LABEL_GAP
+    self._gen.render(rl.Rectangle(toggle_x, gen_y, TOGGLE_W, TOGGLE_H))
+    self._use.render(rl.Rectangle(toggle_x, use_y, TOGGLE_W, TOGGLE_H))

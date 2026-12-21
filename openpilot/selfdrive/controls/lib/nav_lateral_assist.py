@@ -1,9 +1,9 @@
 """Comma-nav assisted lateral bias for supervised following.
 
 Uses navd outputs (NavDestination, navInstruction, navRoute) — not stock
-turn-by-turn CAN. Activation requires a set destination and valid
-navInstruction. Bias is applied to desired curvature and is still limited by
-clip_curvature (jerk / accel / max curvature).
+turn-by-turn CAN. Activation requires NavLateralAssistEnabled (default on), a
+set destination, and valid navInstruction. Bias is applied to desired curvature
+and is still limited by clip_curvature (jerk / accel / max curvature).
 
 This does not set Desire.turnLeft / turnRight / keepLeft / keepRight. Those
 enum values exist and the model accepts an 8-wide desire pulse, but DesireHelper
@@ -180,6 +180,10 @@ class NavLateralAssist:
   def destination_set(self) -> bool:
     return self.params.get("NavDestination") is not None
 
+  def assist_enabled(self) -> bool:
+    """Persistent Use switch; default on when the param is unset."""
+    return bool(self.params.get_bool("NavLateralAssistEnabled"))
+
   def reset(self):
     self.active = False
     self.last_bias = 0.0
@@ -219,7 +223,7 @@ class NavLateralAssist:
 
   def blend(self, action_curvature: float, v_ego: float, sm, lat_active: bool) -> float:
     """Return curvature with nav assist, or passthrough when inactive."""
-    if not lat_active or not self.destination_set():
+    if not lat_active or not self.assist_enabled() or not self.destination_set():
       self.reset()
       return float(action_curvature)
 

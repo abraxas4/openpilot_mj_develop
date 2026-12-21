@@ -50,9 +50,27 @@ class RouteEngine:
     self.recompute_hold = 0
     self.reroute_counter = 0
 
-    self.mapbox_token = os.environ.get("MAPBOX_TOKEN")
-    self.api = Api(self.params.get("DongleId")) if self.mapbox_token is None else None
-    self.mapbox_host = "https://api.mapbox.com" if self.mapbox_token is not None else API_HOST.rstrip('/') + '/v1/nav'
+    # Lazy comma API client for the proxy directions path when no Mapbox token is set.
+    self.api = None
+
+  def _mapbox_token(self) -> str | None:
+    """Directions token: MAPBOX_TOKEN env wins, else persistent MapboxToken param."""
+    env = os.environ.get("MAPBOX_TOKEN")
+    if env is not None and env.strip():
+      return env.strip()
+    param = self.params.get("MapboxToken")
+    if isinstance(param, str) and param.strip():
+      return param.strip()
+    return None
+
+  def _directions_endpoint(self) -> tuple[str, str]:
+    """Return (host_prefix, access_token) for Mapbox directions."""
+    token = self._mapbox_token()
+    if token is not None:
+      return "https://api.mapbox.com", token
+    if self.api is None:
+      self.api = Api(self.params.get("DongleId"))
+    return API_HOST.rstrip('/') + '/v1/nav', self.api.get_token()
 
   def update(self):
     self.sm.update(0)
@@ -101,9 +119,7 @@ class RouteEngine:
     if lang is not None:
       lang = lang.replace('main_', '')
 
-    token = self.mapbox_token
-    if self.api is not None:
-      token = self.api.get_token()
+    host, token = self._directions_endpoint()
 
     params = {
       'access_token': token,
@@ -118,7 +134,7 @@ class RouteEngine:
       params['bearings'] = f"{(self.last_bearing + 360) % 360:.0f},90;"
 
     coords_str = ';'.join(f'{lon},{lat}' for lon, lat in (self.last_position, destination))
-    url = self.mapbox_host + '/directions/v5/mapbox/driving-traffic/' + coords_str
+    url = host + '/directions/v5/mapbox/driving-traffic/' + coords_str
     try:
       resp = requests.get(url, params=params, timeout=10)
       if resp.status_code != 200:

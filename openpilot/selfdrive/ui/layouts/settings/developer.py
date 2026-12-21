@@ -27,11 +27,16 @@ DESCRIPTIONS = {
     "Changing this setting will restart openpilot if the car is powered on."
   ),
   'navigation': tr_noop(
-    "Turn-by-turn navigation with a route map. Set a destination below or from comma connect."
+    "Generation switch: starts turn-by-turn navigation (navd/mapsd) with a route map. " +
+    "Also available as GEN on the driving screen. Set a destination below or from comma connect."
+  ),
+  'nav_lateral_assist': tr_noop(
+    "Use switch: allow nav lateral steering assist while a destination is set. " +
+    "Also available as USE on the driving screen. Default on."
   ),
   'nav_destination': tr_noop(
     "Enter latitude and longitude on this device (example: 37.7749, -122.4194), or clear the current destination. " +
-    "When a destination is set and Navigation is on, nav lateral assist can activate."
+    "When a destination is set and Navigation is on, nav lateral assist can activate if USE is on."
   ),
 }
 
@@ -96,6 +101,12 @@ class DeveloperLayout(Widget):
       initial_state=self._params.get_bool("NavigationEnabled"),
       callback=self._on_navigation_enabled,
     )
+    self._nav_lateral_assist_toggle = toggle_item(
+      lambda: tr("Nav Lateral Assist"),
+      description=lambda: tr(DESCRIPTIONS["nav_lateral_assist"]),
+      initial_state=self._params.get_bool("NavLateralAssistEnabled"),
+      callback=self._on_nav_lateral_assist_enabled,
+    )
     self._nav_destination = nav_destination_item(
       lambda: tr("Destination"),
       description=lambda: tr(DESCRIPTIONS["nav_destination"]),
@@ -118,6 +129,7 @@ class DeveloperLayout(Widget):
       self._lat_maneuver_toggle,
       self._alpha_long_toggle,
       self._navigation_toggle,
+      self._nav_lateral_assist_toggle,
       self._nav_destination,
       self._ui_debug_toggle,
     ], line_separator=True, spacing=0)
@@ -139,7 +151,7 @@ class DeveloperLayout(Widget):
     # Hide non-release toggles on release builds
     # TODO: we can do an onroad cycle, but alpha long toggle requires a deinit function to re-enable radar and not fault
     for item in (self._joystick_toggle, self._long_maneuver_toggle, self._lat_maneuver_toggle, self._alpha_long_toggle,
-                 self._navigation_toggle, self._nav_destination):
+                 self._navigation_toggle, self._nav_lateral_assist_toggle, self._nav_destination):
       item.set_visible(not self._is_release)
 
     self._nav_destination.action_item.refresh()
@@ -171,12 +183,16 @@ class DeveloperLayout(Widget):
       ("LateralManeuverMode", self._lat_maneuver_toggle),
       ("AlphaLongitudinalEnabled", self._alpha_long_toggle),
       ("NavigationEnabled", self._navigation_toggle),
+      ("NavLateralAssistEnabled", self._nav_lateral_assist_toggle),
       ("ShowDebugInfo", self._ui_debug_toggle),
     ):
       item.action_item.set_state(self._params.get_bool(key))
 
   def _on_navigation_enabled(self, state: bool):
     self._params.put_bool("NavigationEnabled", state, block=True)
+
+  def _on_nav_lateral_assist_enabled(self, state: bool):
+    self._params.put_bool("NavLateralAssistEnabled", state, block=True)
 
   def _on_enable_ui_debug(self, state: bool):
     self._params.put_bool("ShowDebugInfo", state, block=True)
