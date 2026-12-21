@@ -1,4 +1,5 @@
 from openpilot.common.params import Params
+from openpilot.selfdrive.ui.widgets.nav_destination import nav_destination_item
 from openpilot.selfdrive.ui.widgets.ssh_key import ssh_key_item
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.widgets import Widget
@@ -26,7 +27,11 @@ DESCRIPTIONS = {
     "Changing this setting will restart openpilot if the car is powered on."
   ),
   'navigation': tr_noop(
-    "Turn-by-turn navigation with a route map. Set a destination from comma connect."
+    "Turn-by-turn navigation with a route map. Set a destination below or from comma connect."
+  ),
+  'nav_destination': tr_noop(
+    "Enter latitude and longitude on this device (example: 37.7749, -122.4194), or clear the current destination. " +
+    "When a destination is set and Navigation is on, nav lateral assist can activate."
   ),
 }
 
@@ -91,6 +96,10 @@ class DeveloperLayout(Widget):
       initial_state=self._params.get_bool("NavigationEnabled"),
       callback=self._on_navigation_enabled,
     )
+    self._nav_destination = nav_destination_item(
+      lambda: tr("Destination"),
+      description=lambda: tr(DESCRIPTIONS["nav_destination"]),
+    )
 
     self._ui_debug_toggle = toggle_item(
       lambda: tr("UI Debug Mode"),
@@ -109,6 +118,7 @@ class DeveloperLayout(Widget):
       self._lat_maneuver_toggle,
       self._alpha_long_toggle,
       self._navigation_toggle,
+      self._nav_destination,
       self._ui_debug_toggle,
     ], line_separator=True, spacing=0)
 
@@ -129,8 +139,10 @@ class DeveloperLayout(Widget):
     # Hide non-release toggles on release builds
     # TODO: we can do an onroad cycle, but alpha long toggle requires a deinit function to re-enable radar and not fault
     for item in (self._joystick_toggle, self._long_maneuver_toggle, self._lat_maneuver_toggle, self._alpha_long_toggle,
-                 self._navigation_toggle):
+                 self._navigation_toggle, self._nav_destination):
       item.set_visible(not self._is_release)
+
+    self._nav_destination.action_item.refresh()
 
     # CP gating
     if ui_state.CP is not None:
