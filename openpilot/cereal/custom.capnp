@@ -10,7 +10,11 @@ $Cxx.namespace("cereal");
 # DO rename the structs
 # DON'T change the identifier (e.g. @0x81c2f05a394cf4af)
 
-struct CustomReserved0 @0x81c2f05a394cf4af {
+struct NavLateralAssistState @0x81c2f05a394cf4af {
+  # Published by controlsd for onroad UI. Does NOT command car blinkers.
+  active @0 :Bool;
+  # Flashing on-screen arrow: -1 left, 0 none, +1 right (matches curvature sign).
+  laneChangeUiArrow @1 :Int8;
 }
 
 struct CustomReserved1 @0xaedffd8f31e7b55d {

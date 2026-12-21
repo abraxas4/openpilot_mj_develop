@@ -49,7 +49,7 @@ class Controls:
                                    'extrinsicsCalibration', 'deviceMotion', 'longitudinalPlan', 'lateralManeuverPlan', 'carState', 'carOutput',
                                    'driverMonitoringState', 'onroadEvents', 'driverAssistance', 'frogpilotCarState',
                                    'navInstruction', 'navRoute', 'gpsLocation', 'gpsLocationExternal'], poll='selfdriveState')
-    self.pm = messaging.PubMaster(['carControl', 'controlsState'])
+    self.pm = messaging.PubMaster(['carControl', 'controlsState', 'navLateralAssistState'])
 
     self.steer_limited_by_safety = False
     self.curvature = 0.0
@@ -161,7 +161,9 @@ class Controls:
     actuators = CC.actuators
     actuators.longControlState = self.LoC.long_control_state
 
-    # Enable blinkers while lane changing
+    # Enable blinkers while DesireHelper lane changing (driver stalk / supported cars).
+    # Nav lateral assist intentionally does NOT set these — Azera HEV has no software
+    # blinker path, and the owner wants UI arrows instead of real turn lights.
     if model_v2.meta.laneChangeState != LaneChangeState.off:
       CC.leftBlinker = model_v2.meta.laneChangeDirection == LaneChangeDirection.left
       CC.rightBlinker = model_v2.meta.laneChangeDirection == LaneChangeDirection.right
@@ -317,6 +319,13 @@ class Controls:
       cs.lateralControlState.torqueState = lac_log
 
     self.pm.send('controlsState', dat)
+
+    # Nav assist UI state (flashing on-screen arrow; never commands car blinkers).
+    nav_dat = messaging.new_message('navLateralAssistState')
+    nav_dat.valid = CS.canValid
+    nav_dat.navLateralAssistState.active = bool(self.nav_assist.active)
+    nav_dat.navLateralAssistState.laneChangeUiArrow = int(self.nav_assist.lane_change_ui_arrow)
+    self.pm.send('navLateralAssistState', nav_dat)
 
     # carControl
     cc_send = messaging.new_message('carControl')

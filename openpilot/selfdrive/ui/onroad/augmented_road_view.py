@@ -10,6 +10,7 @@ from openpilot.selfdrive.ui.onroad.hud_renderer import HudRenderer
 from openpilot.selfdrive.ui.onroad.model_renderer import ModelRenderer
 from openpilot.selfdrive.ui.onroad.nav_control_switches import NavControlSwitches
 from openpilot.selfdrive.ui.onroad.nav_destination_button import NavDestinationButton
+from openpilot.selfdrive.ui.onroad.nav_lane_change_arrow import NavLaneChangeArrow
 from openpilot.selfdrive.ui.onroad.navigation import NavigationPanel
 from openpilot.selfdrive.ui.onroad.cameraview import CameraView
 from openpilot.system.ui.lib.application import gui_app
@@ -52,6 +53,7 @@ class AugmentedRoadView(CameraView):
     self.driver_state_renderer = DriverStateRenderer()
     self._nav_destination_button = self._child(NavDestinationButton())
     self._nav_control_switches = self._child(NavControlSwitches())
+    self._nav_lane_change_arrow = self._child(NavLaneChangeArrow())
     self._navigation = self._child(NavigationPanel())
 
   def _show_navigation(self) -> bool:
@@ -91,6 +93,8 @@ class AugmentedRoadView(CameraView):
     # Draw all UI overlays
     self.model_renderer.render(self._content_rect)
     self._hud_renderer.render(self._content_rect)
+    # Nav lane-change notice (large flashing arrow; not the car's turn lights).
+    self._nav_lane_change_arrow.render(self._content_rect)
     self.alert_renderer.render(self._content_rect)
     self.driver_state_renderer.render(self._content_rect)
 
