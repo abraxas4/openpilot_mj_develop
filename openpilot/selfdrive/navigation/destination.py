@@ -49,11 +49,22 @@ def format_destination(destination: dict[str, Any] | None) -> str:
     return ""
   if not (math.isfinite(latitude) and math.isfinite(longitude)):
     return ""
+  name = str(destination.get("name") or "").strip()
+  if name:
+    return f"{name} ({latitude:.5f}, {longitude:.5f})"
   return f"{latitude:.5f}, {longitude:.5f}"
 
 
-def set_nav_destination(params, latitude: float, longitude: float) -> None:
-  params.put("NavDestination", {"latitude": float(latitude), "longitude": float(longitude)}, block=True)
+def set_nav_destination(params, latitude: float, longitude: float,
+                        name: str = "", address: str = "") -> None:
+  payload: dict[str, Any] = {"latitude": float(latitude), "longitude": float(longitude)}
+  name = (name or "").strip()
+  address = (address or "").strip()
+  if name:
+    payload["name"] = name
+  if address:
+    payload["address"] = address
+  params.put("NavDestination", payload, block=True)
 
 
 def clear_nav_destination(params) -> None:

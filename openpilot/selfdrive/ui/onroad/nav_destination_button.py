@@ -10,7 +10,14 @@ from openpilot.selfdrive.navigation.destination import (
   parse_destination_text,
   set_nav_destination,
 )
+from openpilot.selfdrive.navigation.geocode import GeocodeJob, resolve_mapbox_token
 from openpilot.selfdrive.ui import UI_BORDER_SIZE
+from openpilot.selfdrive.ui.onroad.nav_destination_ui import (
+  FavoritesMenu,
+  GeocodeResultsMenu,
+  apply_geocode_place,
+  save_current_destination,
+)
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.lib.application import FontWeight, MousePos, gui_app
 from openpilot.system.ui.lib.multilang import tr
@@ -32,17 +39,23 @@ BG_PRESSED = rl.Color(40, 40, 40, 200)
 
 
 class NavDestinationMenu(Widget):
-  """Touch menu to set or clear NavDestination from the driving screen."""
+  """Touch menu: Korean address search, lat/lon, favorites, save/clear."""
 
   def __init__(self, params: Params | None = None):
     super().__init__()
     self._params = params if params is not None else Params()
-    self._keyboard = Keyboard(min_text_size=3)
+    self._keyboard = Keyboard(min_text_size=1, max_text_size=120)
     self._title = Label(lambda: tr("Destination"), 70, FontWeight.BOLD, text_color=rl.Color(201, 201, 201, 255))
-    self._status = Label("", 50, FontWeight.NORMAL, text_color=rl.Color(170, 170, 170, 255))
-    self._set_button = Button(lambda: tr("SET"), self._on_set, button_style=ButtonStyle.PRIMARY)
+    self._status = Label("", 46, FontWeight.NORMAL, text_color=rl.Color(170, 170, 170, 255))
+    self._search_status = Label("", 40, FontWeight.NORMAL, text_color=rl.Color(200, 180, 100, 255))
+    self._search_button = Button(lambda: tr("Search address"), self._on_search, button_style=ButtonStyle.PRIMARY)
+    self._latlon_button = Button(lambda: tr("Lat / Lon"), self._on_latlon)
+    self._favorites_button = Button(lambda: tr("Favorites"), self._on_favorites)
+    self._save_button = Button(lambda: tr("Save"), self._on_save)
     self._clear_button = Button(lambda: tr("CLEAR"), self._on_clear, button_style=ButtonStyle.DANGER)
     self._close_button = Button(lambda: tr("Close"), self._on_close)
+    self._geocode = GeocodeJob()
+    self._pending_search = False
     self._refresh_status()
 
   def show_event(self):
@@ -55,9 +68,12 @@ class NavDestinationMenu(Widget):
     if text:
       self._status.set_text(text)
       self._clear_button.set_enabled(True)
+      self._save_button.set_enabled(True)
     else:
       self._status.set_text(tr("Not set"))
       self._clear_button.set_enabled(False)
+      self._save_button.set_enabled(False)
+    ui_state.nav_destination_set = destination is not None
 
   def _on_close(self):
     gui_app.pop_widget()
@@ -66,44 +82,122 @@ class NavDestinationMenu(Widget):
     clear_nav_destination(self._params)
     self._refresh_status()
 
-  def _on_set(self):
+  def _on_latlon(self):
     self._keyboard.reset(min_text_size=3)
     self._keyboard.handle_key_press(NUMERIC_KEY)
     self._keyboard.set_title(tr("Enter destination"), tr("latitude, longitude"))
-    self._keyboard.set_callback(self._on_destination_submit)
+    self._keyboard.set_callback(self._on_latlon_submit)
     gui_app.push_widget(self._keyboard)
 
-  def _on_destination_submit(self, result: DialogResult):
+  def _on_latlon_submit(self, result: DialogResult):
     if result != DialogResult.CONFIRM:
       return
-
     parsed = parse_destination_text(self._keyboard.text)
     if parsed is None:
       gui_app.push_widget(alert_dialog(tr("Enter latitude, longitude\nExample: 37.7749, -122.4194")))
       return
-
     set_nav_destination(self._params, parsed["latitude"], parsed["longitude"])
     self._refresh_status()
 
+  def _on_search(self):
+    if self._geocode.busy or self._pending_search:
+      return
+    self._keyboard.reset(min_text_size=1)
+    self._keyboard.set_hangul_mode(True)
+    self._keyboard.set_title(tr("Search address"), tr("Korean address or place name"))
+    self._keyboard.set_callback(self._on_search_submit)
+    gui_app.push_widget(self._keyboard)
+
+  def _on_search_submit(self, result: DialogResult):
+    if result != DialogResult.CONFIRM:
+      return
+    query = self._keyboard.text.strip()
+    if not query:
+      gui_app.push_widget(alert_dialog(tr("Enter an address")))
+      return
+    token = resolve_mapbox_token(self._params)
+    if token is None:
+      gui_app.push_widget(alert_dialog(tr("Mapbox token not set\nSet MapboxToken in params")))
+      return
+    self._pending_search = True
+    self._search_status.set_text(tr("Searching..."))
+    self._geocode.start(query, token)
+
+  def _on_favorites(self):
+    gui_app.push_widget(FavoritesMenu(self._params, on_changed=self._refresh_status))
+
+  def _on_save(self):
+    if self._params.get("NavDestination") is None:
+      return
+    self._keyboard.reset(min_text_size=1)
+    self._keyboard.set_hangul_mode(True)
+    self._keyboard.set_title(tr("Save favorite"), tr("Name for this destination"))
+    self._keyboard.set_callback(self._on_save_submit)
+    gui_app.push_widget(self._keyboard)
+
+  def _on_save_submit(self, result: DialogResult):
+    if result != DialogResult.CONFIRM:
+      return
+    name = self._keyboard.text.strip()
+    if not name:
+      gui_app.push_widget(alert_dialog(tr("Enter a name")))
+      return
+    if not save_current_destination(self._params, name):
+      gui_app.push_widget(alert_dialog(tr("Could not save destination")))
+      return
+    gui_app.push_widget(alert_dialog(tr("Saved")))
+
+  def _poll_geocode(self):
+    if not self._pending_search:
+      return
+    result = self._geocode.poll()
+    if result is None:
+      if not self._geocode.busy:
+        self._pending_search = False
+        self._search_status.set_text("")
+      return
+    self._pending_search = False
+    self._search_status.set_text("")
+    if not result.ok:
+      gui_app.push_widget(alert_dialog(result.error or tr("Search failed")))
+      return
+    places = list(result.places)
+    gui_app.push_widget(GeocodeResultsMenu(places, on_picked=self._on_place_picked))
+
+  def _on_place_picked(self, place):
+    apply_geocode_place(self._params, place)
+    self._refresh_status()
+
   def _render(self, rect: rl.Rectangle):
-    dialog_margin = 200
+    self._poll_geocode()
+
+    dialog_margin = 120
     dialog_rect = rl.Rectangle(dialog_margin, dialog_margin, gui_app.width - 2 * dialog_margin, gui_app.height - 2 * dialog_margin)
     rl.draw_rectangle_rec(dialog_rect, rl.Color(27, 27, 27, 255))
 
-    pad = 50
+    pad = 40
     content = rl.Rectangle(dialog_rect.x + pad, dialog_rect.y + pad,
                            dialog_rect.width - 2 * pad, dialog_rect.height - 2 * pad)
 
-    self._title.render(rl.Rectangle(content.x, content.y, content.width, 80))
-    self._status.render(rl.Rectangle(content.x, content.y + 100, content.width, 70))
+    self._title.render(rl.Rectangle(content.x, content.y, content.width, 70))
+    self._status.render(rl.Rectangle(content.x, content.y + 80, content.width, 60))
+    self._search_status.render(rl.Rectangle(content.x, content.y + 140, content.width, 50))
 
-    button_h = 160
-    button_y = content.y + content.height - button_h
-    gap = 40
-    button_w = (content.width - 2 * gap) / 3
-    self._set_button.render(rl.Rectangle(content.x, button_y, button_w, button_h))
-    self._clear_button.render(rl.Rectangle(content.x + button_w + gap, button_y, button_w, button_h))
-    self._close_button.render(rl.Rectangle(content.x + 2 * (button_w + gap), button_y, button_w, button_h))
+    button_h = 130
+    gap = 24
+    # Four primary actions in a 2x2 grid, then CLEAR / Close.
+    grid_top = content.y + 200
+    col_w = (content.width - gap) / 2
+    self._search_button.set_enabled(not self._pending_search)
+    self._search_button.render(rl.Rectangle(content.x, grid_top, col_w, button_h))
+    self._latlon_button.render(rl.Rectangle(content.x + col_w + gap, grid_top, col_w, button_h))
+    self._favorites_button.render(rl.Rectangle(content.x, grid_top + button_h + gap, col_w, button_h))
+    self._save_button.render(rl.Rectangle(content.x + col_w + gap, grid_top + button_h + gap, col_w, button_h))
+
+    bottom_y = content.y + content.height - button_h
+    half = (content.width - gap) / 2
+    self._clear_button.render(rl.Rectangle(content.x, bottom_y, half, button_h))
+    self._close_button.render(rl.Rectangle(content.x + half + gap, bottom_y, half, button_h))
 
 
 class NavDestinationButton(Widget):

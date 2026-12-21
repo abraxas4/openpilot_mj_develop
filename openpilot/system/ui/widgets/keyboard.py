@@ -6,6 +6,7 @@ from collections.abc import Callable
 import raylib_nb as rl
 
 from openpilot.system.ui.lib.application import gui_app, FontWeight, TextAlignment
+from openpilot.system.ui.lib.hangul import HangulComposer, is_jamo
 from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.widgets import DialogResult, Widget
 from openpilot.system.ui.widgets.button import ButtonStyle, Button
@@ -28,6 +29,7 @@ CAPS_LOCK_KEY = "CAPS"
 NUMERIC_KEY = "123"
 SYMBOL_KEY = "#+="
 ABC_KEY = "ABC"
+HANGUL_KEY = "한"
 
 # Define keyboard layouts as a dictionary for easier access
 KEYBOARD_LAYOUTS = {
@@ -35,25 +37,38 @@ KEYBOARD_LAYOUTS = {
     ["q", "w", "e", "r", "t", "y", "u", "i", "o", "p"],
     ["a", "s", "d", "f", "g", "h", "j", "k", "l"],
     [SHIFT_INACTIVE_KEY, "z", "x", "c", "v", "b", "n", "m", BACKSPACE_KEY],
-    [NUMERIC_KEY, "/", "-", SPACE_KEY, ".", ENTER_KEY],
+    [NUMERIC_KEY, HANGUL_KEY, "/", "-", SPACE_KEY, ".", ENTER_KEY],
   ],
   "uppercase": [
     ["Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P"],
     ["A", "S", "D", "F", "G", "H", "J", "K", "L"],
     [SHIFT_ACTIVE_KEY, "Z", "X", "C", "V", "B", "N", "M", BACKSPACE_KEY],
-    [NUMERIC_KEY, "/", "-", SPACE_KEY, ".", ENTER_KEY],
+    [NUMERIC_KEY, HANGUL_KEY, "/", "-", SPACE_KEY, ".", ENTER_KEY],
   ],
   "numbers": [
     ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"],
     ["-", "/", ":", ";", "(", ")", "$", "&", "@", "\""],
     [SYMBOL_KEY, "_", ",", "?", "!", "`", BACKSPACE_KEY],
-    [ABC_KEY, SPACE_KEY, ".", ENTER_KEY],
+    [ABC_KEY, HANGUL_KEY, SPACE_KEY, ".", ENTER_KEY],
   ],
   "specials": [
     ["[", "]", "{", "}", "#", "%", "^", "*", "+", "="],
     ["_", "\\", "|", "~", "<", ">", "€", "£", "¥", "•"],
     [NUMERIC_KEY, "-", ",", "?", "!", "'", BACKSPACE_KEY],
-    [ABC_KEY, SPACE_KEY, ".", ENTER_KEY],
+    [ABC_KEY, HANGUL_KEY, SPACE_KEY, ".", ENTER_KEY],
+  ],
+  # 두벌식 Hangul jamo (compatibility block) for Korean address entry.
+  "hangul": [
+    ["ㅂ", "ㅈ", "ㄷ", "ㄱ", "ㅅ", "ㅛ", "ㅕ", "ㅑ", "ㅐ", "ㅔ"],
+    ["ㅁ", "ㄴ", "ㅇ", "ㄹ", "ㅎ", "ㅗ", "ㅓ", "ㅏ", "ㅣ"],
+    [SHIFT_INACTIVE_KEY, "ㅋ", "ㅌ", "ㅊ", "ㅍ", "ㅠ", "ㅜ", "ㅡ", BACKSPACE_KEY],
+    [NUMERIC_KEY, ABC_KEY, SPACE_KEY, ".", ENTER_KEY],
+  ],
+  "hangul_shift": [
+    ["ㅃ", "ㅉ", "ㄸ", "ㄲ", "ㅆ", "ㅛ", "ㅕ", "ㅑ", "ㅒ", "ㅖ"],
+    ["ㅁ", "ㄴ", "ㅇ", "ㄹ", "ㅎ", "ㅗ", "ㅓ", "ㅏ", "ㅣ"],
+    [SHIFT_ACTIVE_KEY, "ㅋ", "ㅌ", "ㅊ", "ㅍ", "ㅠ", "ㅜ", "ㅡ", BACKSPACE_KEY],
+    [NUMERIC_KEY, ABC_KEY, SPACE_KEY, ".", ENTER_KEY],
   ],
 }
 
@@ -62,7 +77,7 @@ class Keyboard(Widget):
   def __init__(self, max_text_size: int = 255, min_text_size: int = 0, password_mode: bool = False, show_password_toggle: bool = False,
                callback: Callable[[DialogResult], None] | None = None):
     super().__init__()
-    self._layout_name: Literal["lowercase", "uppercase", "numbers", "specials"] = "lowercase"
+    self._layout_name: Literal["lowercase", "uppercase", "numbers", "specials", "hangul", "hangul_shift"] = "lowercase"
     self._caps_lock = False
     self._last_shift_press_time = 0
     self._title = Label("", 90, FontWeight.BOLD, TextAlignment.LEFT, text_padding=20)
@@ -74,6 +89,8 @@ class Keyboard(Widget):
     self._password_mode = password_mode
     self._show_password_toggle = show_password_toggle
     self._callback = callback
+    self._hangul = HangulComposer()
+    self._composing_len = 0  # 0 or 1 composing syllable/jamo currently shown at the cursor
 
     # Backspace key repeat tracking
     self._backspace_pressed: bool = False
@@ -98,6 +115,8 @@ class Keyboard(Widget):
     for l in KEYBOARD_LAYOUTS:
       for _, keys in enumerate(KEYBOARD_LAYOUTS[l]):
         for _, key in enumerate(keys):
+          if key in self._all_keys:
+            continue
           if key in self._key_icons:
             texture = self._key_icons[key]
             self._all_keys[key] = Button("", partial(self._key_callback, key), icon=texture,
@@ -119,6 +138,8 @@ class Keyboard(Widget):
     self._caps_lock = False
     self._input_box.clear()
     self._backspace_pressed = False
+    self._hangul.clear()
+    self._composing_len = 0
 
   def set_title(self, title: str, sub_title: str = ""):
     self._title.set_text(title)
@@ -126,6 +147,12 @@ class Keyboard(Widget):
 
   def set_callback(self, callback: Callable[[DialogResult], None] | None):
     self._callback = callback
+
+  def set_hangul_mode(self, enabled: bool = True):
+    """Switch to the Hangul jamo layout for Korean address / name entry."""
+    self._flush_hangul()
+    self._caps_lock = False
+    self._layout_name = "hangul" if enabled else "lowercase"
 
   def _eye_button_callback(self):
     self._password_mode = not self._password_mode
@@ -138,11 +165,31 @@ class Keyboard(Widget):
 
   def _key_callback(self, k):
     if k == ENTER_KEY:
+      self._flush_hangul()
       gui_app.pop_widget()
       if self._callback:
         self._callback(DialogResult.CONFIRM)
     else:
       self.handle_key_press(k)
+
+  def _in_hangul_layout(self) -> bool:
+    return self._layout_name in ("hangul", "hangul_shift")
+
+  def _flush_hangul(self):
+    # Composing glyph is already in the input box; only clear IME state.
+    self._hangul.flush()
+    self._composing_len = 0
+
+  def _replace_composing(self, committed: str, composing: str):
+    """Replace the current composing glyph with committed + composing."""
+    for _ in range(self._composing_len):
+      self._input_box.delete_char_before_cursor()
+    self._composing_len = 0
+    for ch in committed:
+      self._input_box.add_char_at_cursor(ch)
+    if composing:
+      self._input_box.add_char_at_cursor(composing)
+      self._composing_len = 1
 
   def _render(self, rect: rl.Rectangle):
     rect = rl.Rectangle(rect.x + CONTENT_MARGIN, rect.y + CONTENT_MARGIN, rect.width - 2 * CONTENT_MARGIN, rect.height - 2 * CONTENT_MARGIN)
@@ -167,7 +214,7 @@ class Keyboard(Widget):
       if time_since_press > DELETE_REPEAT_DELAY:
         time_since_last_repeat = current_time - self._backspace_last_repeat
         if time_since_last_repeat > DELETE_REPEAT_INTERVAL:
-          self._input_box.delete_char_before_cursor()
+          self.handle_key_press(BACKSPACE_KEY)
           self._backspace_last_repeat = current_time
 
     layout = KEYBOARD_LAYOUTS[self._layout_name]
@@ -232,27 +279,55 @@ class Keyboard(Widget):
     )
 
   def handle_key_press(self, key):
+    if key == HANGUL_KEY:
+      self._flush_hangul()
+      self._caps_lock = False
+      self._layout_name = "hangul"
+      return
     if key in (CAPS_LOCK_KEY, ABC_KEY):
+      self._flush_hangul()
       self._caps_lock = False
       self._layout_name = "lowercase"
-    elif key == SHIFT_INACTIVE_KEY:
+      return
+    if key == SHIFT_INACTIVE_KEY:
       self._last_shift_press_time = time.monotonic()
-      self._layout_name = "uppercase"
-    elif key == SHIFT_ACTIVE_KEY:
-      if time.monotonic() - self._last_shift_press_time < DOUBLE_CLICK_THRESHOLD:
+      self._layout_name = "hangul_shift" if self._in_hangul_layout() else "uppercase"
+      return
+    if key == SHIFT_ACTIVE_KEY:
+      if not self._in_hangul_layout() and time.monotonic() - self._last_shift_press_time < DOUBLE_CLICK_THRESHOLD:
         self._caps_lock = True
       else:
-        self._layout_name = "lowercase"
-    elif key == NUMERIC_KEY:
+        self._layout_name = "hangul" if self._in_hangul_layout() else "lowercase"
+      return
+    if key == NUMERIC_KEY:
+      self._flush_hangul()
       self._layout_name = "numbers"
-    elif key == SYMBOL_KEY:
+      return
+    if key == SYMBOL_KEY:
+      self._flush_hangul()
       self._layout_name = "specials"
-    elif key == BACKSPACE_KEY:
-      self._input_box.delete_char_before_cursor()
-    else:
-      self._input_box.add_char_at_cursor(key)
-      if not self._caps_lock and self._layout_name == "uppercase":
-        self._layout_name = "lowercase"
+      return
+    if key == BACKSPACE_KEY:
+      if self._in_hangul_layout() and (self._hangul.composing or self._composing_len):
+        composing = self._hangul.backspace()
+        self._replace_composing("", composing)
+      else:
+        self._input_box.delete_char_before_cursor()
+      return
+
+    if self._in_hangul_layout() and is_jamo(key):
+      committed, composing = self._hangul.add(key)
+      self._replace_composing(committed, composing)
+      if self._layout_name == "hangul_shift":
+        self._layout_name = "hangul"
+      return
+
+    # Latin / symbols / space / punctuation
+    if self._in_hangul_layout():
+      self._flush_hangul()
+    self._input_box.add_char_at_cursor(key)
+    if not self._caps_lock and self._layout_name == "uppercase":
+      self._layout_name = "lowercase"
 
   def reset(self, min_text_size: int | None = None):
     if min_text_size is not None:

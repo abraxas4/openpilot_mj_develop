@@ -53,6 +53,12 @@ class TestFormatDestination(unittest.TestCase):
   def test_formats_valid(self):
     self.assertEqual(format_destination({"latitude": 37.7749, "longitude": -122.4194}), "37.77490, -122.41940")
 
+  def test_prefers_name(self):
+    self.assertEqual(
+      format_destination({"latitude": 37.5, "longitude": 127.0, "name": "강남역"}),
+      "강남역 (37.50000, 127.00000)",
+    )
+
   def test_empty_when_missing(self):
     self.assertEqual(format_destination(None), "")
     self.assertEqual(format_destination({}), "")

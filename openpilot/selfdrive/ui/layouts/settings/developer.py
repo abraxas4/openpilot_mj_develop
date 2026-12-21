@@ -35,8 +35,8 @@ DESCRIPTIONS = {
     "Also available as USE on the driving screen. Default on."
   ),
   'nav_destination': tr_noop(
-    "Enter latitude and longitude on this device (example: 37.7749, -122.4194), or clear the current destination. " +
-    "When a destination is set and Navigation is on, nav lateral assist can activate if USE is on."
+    "Open the destination menu: Korean address search, latitude/longitude, favorites, and save/clear. " +
+    "Same menu as the onroad NAV icon. Needs MapboxToken for address search."
   ),
 }
 

@@ -103,10 +103,24 @@ class TextAlignmentVertical(IntEnum):
   BOTTOM = 2
 
 
-def font_fallback(font: rl.Font) -> rl.Font:
-  """Use a Noto fallback for languages not covered by Inter."""
+def _text_needs_cjk(text: str | None) -> bool:
+  if not text:
+    return False
+  for ch in text:
+    o = ord(ch)
+    # Hangul jamo / syllables, CJK unified ideographs, hiragana/katakana.
+    if (0x3131 <= o <= 0x318E or 0xAC00 <= o <= 0xD7A3 or
+        0x3040 <= o <= 0x30FF or 0x4E00 <= o <= 0x9FFF):
+      return True
+  return False
+
+
+def font_fallback(font: rl.Font, text: str | None = None) -> rl.Font:
+  """Use a Noto/CJK fallback for languages or strings not covered by Inter."""
   if multilang.requires_font_fallback():
     return gui_app.fallback_font()
+  if _text_needs_cjk(text):
+    return gui_app.hangul_font()
   return font
 
 
@@ -676,6 +690,20 @@ class GuiApplication:
       self._fallback_fonts[language] = font
     return self._fallback_fonts[language]
 
+  def hangul_font(self) -> rl.Font:
+    """Noto CJK KR with Hangul syllables so Korean typing works even when UI language is English."""
+    if getattr(self, "_hangul_font", None) is None:
+      chars = set(map(chr, range(32, 127))) | set(EXTRA_FONT_CHARS)
+      chars.update(chr(c) for c in range(0x3131, 0x318F))  # compatibility jamo
+      chars.update(chr(c) for c in range(0xAC00, 0xD7A4))  # Hangul syllables
+      codepoints = sorted(map(ord, chars))
+      with as_file(FONT_DIR) as fspath:
+        font = rl.load_font_ex((fspath / NOTO_FONTS["ko"]).as_posix(), 48,
+                               codepoints, len(codepoints))
+      rl.set_texture_filter(font.texture, rl.TextureFilter.TEXTURE_FILTER_BILINEAR)
+      self._hangul_font = font
+    return self._hangul_font
+
   @property
   def width(self):
     return self._width
@@ -710,7 +738,7 @@ class GuiApplication:
     orig_draw_text_ex = vars(rl).setdefault("_orig_draw_text_ex", rl.draw_text_ex)
 
     def _draw_text_ex_scaled(font, text, position, font_size, spacing, tint):
-      font = font_fallback(font)
+      font = font_fallback(font, text)
       return orig_draw_text_ex(font, text, position, font_size * FONT_SCALE, spacing, tint)
 
     vars(rl).update(draw_text_ex=_draw_text_ex_scaled)
