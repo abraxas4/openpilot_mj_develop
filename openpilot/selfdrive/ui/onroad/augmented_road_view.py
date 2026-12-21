@@ -8,6 +8,7 @@ from openpilot.selfdrive.ui.onroad.alert_renderer import AlertRenderer
 from openpilot.selfdrive.ui.onroad.driver_state import DriverStateRenderer
 from openpilot.selfdrive.ui.onroad.hud_renderer import HudRenderer
 from openpilot.selfdrive.ui.onroad.model_renderer import ModelRenderer
+from openpilot.selfdrive.ui.onroad.nav_destination_button import NavDestinationButton
 from openpilot.selfdrive.ui.onroad.cameraview import CameraView
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.common.transformations.camera import DEVICE_CAMERAS, DeviceCameraConfig, view_frame_from_device_frame
@@ -47,6 +48,7 @@ class AugmentedRoadView(CameraView):
     self._hud_renderer = HudRenderer()
     self.alert_renderer = AlertRenderer()
     self.driver_state_renderer = DriverStateRenderer()
+    self._nav_destination_button = self._child(NavDestinationButton())
 
   def _render(self, rect):
     # Only render when system is started to avoid invalid data access
@@ -84,8 +86,9 @@ class AugmentedRoadView(CameraView):
     self.alert_renderer.render(self._content_rect)
     self.driver_state_renderer.render(self._content_rect)
 
-    # Custom UI extension point - add custom overlays here
-    # Use self._content_rect for positioning within camera bounds
+    # Destination set/clear icon (finger-reachable while driving)
+    self._nav_destination_button.layout_in(self._content_rect)
+    self._nav_destination_button.render(self._nav_destination_button.rect)
 
     # End clipping region
     rl.end_scissor_mode()
@@ -93,7 +96,10 @@ class AugmentedRoadView(CameraView):
     # Draw colored border based on driving state
     self._draw_border(rect)
 
-  def _handle_mouse_press(self, _):
+  def _handle_mouse_press(self, mouse_pos):
+    # Let the NAV icon handle its own taps without toggling the sidebar.
+    if self._nav_destination_button.contains_point(mouse_pos):
+      return
     if self._click_callback is not None:
       self._click_callback()
 
