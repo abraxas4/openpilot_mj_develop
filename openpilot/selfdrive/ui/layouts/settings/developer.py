@@ -36,7 +36,7 @@ DESCRIPTIONS = {
   ),
   'nav_destination': tr_noop(
     "Open the destination menu: Korean address search, latitude/longitude, favorites, and save/clear. " +
-    "Same menu as the onroad NAV icon. Needs MapboxToken for address search."
+    "Same menu as the onroad NAV icon. Needs KakaoRestApiKey (preferred) or MapboxToken for address search."
   ),
 }
 

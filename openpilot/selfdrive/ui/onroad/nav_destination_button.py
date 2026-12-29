@@ -10,7 +10,11 @@ from openpilot.selfdrive.navigation.destination import (
   parse_destination_text,
   set_nav_destination,
 )
-from openpilot.selfdrive.navigation.geocode import GeocodeJob, resolve_mapbox_token
+from openpilot.selfdrive.navigation.geocode import (
+  GeocodeJob,
+  resolve_kakao_rest_api_key,
+  resolve_mapbox_token,
+)
 from openpilot.selfdrive.ui import UI_BORDER_SIZE
 from openpilot.selfdrive.ui.onroad.nav_destination_ui import (
   FavoritesMenu,
@@ -115,9 +119,11 @@ class NavDestinationMenu(Widget):
     if not query:
       gui_app.push_widget(alert_dialog(tr("Enter an address")))
       return
+    kakao_key = resolve_kakao_rest_api_key(self._params)
     token = resolve_mapbox_token(self._params)
-    if token is None:
-      gui_app.push_widget(alert_dialog(tr("Mapbox token not set\nSet MapboxToken in params")))
+    if kakao_key is None and token is None:
+      gui_app.push_widget(alert_dialog(
+        tr("Search key not set\nSet KakaoRestApiKey or MapboxToken in params")))
       return
     self._pending_search = True
     self._search_status.set_text(tr("Searching..."))
