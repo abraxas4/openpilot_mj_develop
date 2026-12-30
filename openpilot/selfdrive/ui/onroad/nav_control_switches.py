@@ -1,7 +1,7 @@
 """Onroad Generation / Use switches for navigation on the comma 3X driving screen.
 
 GEN  -> NavigationEnabled (starts/stops navd+mapsd; route, guidance, map)
-USE  -> NavLateralAssistEnabled (gates on-screen nav lane-change arrow; never steers)
+USE  -> NavLateralAssistEnabled (gates on-screen lane-change hint; never steers)
 """
 from __future__ import annotations
 
@@ -19,6 +19,9 @@ from openpilot.system.ui.widgets.toggle import Toggle, WIDTH as TOGGLE_W, HEIGHT
 LABEL_GAP = 8
 ROW_GAP = 10
 LABEL_FONT = 28
+LABEL_W = 70
+# Width of the GEN/USE control panel (used to place the lane-hint arrow to its left).
+SWITCHES_WIDTH = LABEL_W + LABEL_GAP + TOGGLE_W
 ACTIVE_COLOR = rl.Color(128, 216, 166, 255)
 INACTIVE_COLOR = rl.Color(180, 180, 180, 255)
 BG_COLOR = rl.Color(0, 0, 0, 160)
@@ -34,11 +37,9 @@ class NavControlSwitches(Widget):
     self._gen = Toggle(initial_state=self._params.get_bool("NavigationEnabled"), callback=self._on_gen)
     self._use = Toggle(initial_state=self._params.get_bool("NavLateralAssistEnabled"), callback=self._on_use)
     # Label column + toggle; height covers both rows next to the NAV icon.
-    label_w = 70
-    width = label_w + LABEL_GAP + TOGGLE_W
     height = 2 * TOGGLE_H + ROW_GAP
-    self._label_w = label_w
-    self.set_rect(rl.Rectangle(0, 0, width, height))
+    self._label_w = LABEL_W
+    self.set_rect(rl.Rectangle(0, 0, SWITCHES_WIDTH, height))
 
   def contains_point(self, mouse_pos: MousePos) -> bool:
     return bool(rl.check_collision_point_rec(rl.Vector2(mouse_pos.x, mouse_pos.y), self._rect))

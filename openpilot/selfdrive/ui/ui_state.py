@@ -74,7 +74,6 @@ class UIState:
         "carOutput",
         "carControl",
         "frogpilotCarState",
-        "navLateralAssistState",
         "vehicleParameters",
         "testJoystick",
         "rawAudioData",

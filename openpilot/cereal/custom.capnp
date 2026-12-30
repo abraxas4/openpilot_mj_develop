@@ -11,10 +11,9 @@ $Cxx.namespace("cereal");
 # DON'T change the identifier (e.g. @0x81c2f05a394cf4af)
 
 struct NavLateralAssistState @0x81c2f05a394cf4af {
-  # Published by controlsd for onroad UI. Does NOT command car blinkers or steer.
-  # active is always false (nav never modifies lateral curvature); kept for schema stability.
+  # Reserved / unused: lane-change UI hints now come from UI-side LaneChangeHint
+  # (NavLaneAdvisor). Kept in the schema to avoid cereal churn.
   active @0 :Bool;
-  # Flashing on-screen arrow: -1 left, 0 none, +1 right (matches curvature sign).
   laneChangeUiArrow @1 :Int8;
 }
 

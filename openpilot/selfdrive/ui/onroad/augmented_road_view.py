@@ -53,7 +53,7 @@ class AugmentedRoadView(CameraView):
     self.driver_state_renderer = DriverStateRenderer()
     self._nav_destination_button = self._child(NavDestinationButton())
     self._nav_control_switches = self._child(NavControlSwitches())
-    self._nav_lane_change_arrow = self._child(NavLaneChangeArrow())
+    self._nav_lane_change_arrow = self._child(NavLaneChangeArrow())  # LaneChangeHint display only
     self._navigation = self._child(NavigationPanel())
 
   def _show_navigation(self) -> bool:
@@ -93,7 +93,7 @@ class AugmentedRoadView(CameraView):
     # Draw all UI overlays
     self.model_renderer.render(self._content_rect)
     self._hud_renderer.render(self._content_rect)
-    # Nav lane-change notice (large flashing arrow; not the car's turn lights).
+    # Lane-change hint (cyan flash + large arrow); does not know about nav messages.
     self._nav_lane_change_arrow.render(self._content_rect)
     self.alert_renderer.render(self._content_rect)
     self.driver_state_renderer.render(self._content_rect)

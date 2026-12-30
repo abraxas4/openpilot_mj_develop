@@ -31,7 +31,7 @@ DESCRIPTIONS = {
     "Also available as GEN on the driving screen. Set a destination below or from comma connect."
   ),
   'nav_lateral_assist': tr_noop(
-    "Use switch: show the on-screen nav lane-change arrow while a destination is set. " +
+    "Use switch: show lane-change guidance (large arrow + screen flash) while a destination is set. " +
     "Nav never steers; lane changes use the blinker stalk. Also available as USE on the driving screen. Default on."
   ),
   'nav_destination': tr_noop(

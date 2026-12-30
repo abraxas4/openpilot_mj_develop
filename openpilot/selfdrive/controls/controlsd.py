@@ -13,7 +13,6 @@ from openpilot.common.swaglog import cloudlog
 from opendbc.car.car_helpers import interfaces
 from opendbc.car.vehicle_model import VehicleModel
 from openpilot.selfdrive.controls.lib.drive_helpers import PathSteerHelper, clip_curvature
-from openpilot.selfdrive.controls.lib.nav_lateral_assist import NavLateralAssist
 from openpilot.selfdrive.controls.lib.latcontrol import LatControl
 from openpilot.selfdrive.controls.lib.latcontrol_pid import LatControlPID
 from openpilot.selfdrive.controls.lib.latcontrol_angle import LatControlAngle, STEER_ANGLE_SATURATION_THRESHOLD
@@ -47,16 +46,13 @@ class Controls:
 
     self.sm = messaging.SubMaster(['lateralDelay', 'vehicleParameters', 'lateralTorqueParameters', 'modelV2', 'selfdriveState',
                                    'extrinsicsCalibration', 'deviceMotion', 'longitudinalPlan', 'lateralManeuverPlan', 'carState', 'carOutput',
-                                   'driverMonitoringState', 'onroadEvents', 'driverAssistance', 'frogpilotCarState',
-                                   'navInstruction'], poll='selfdriveState')
-    self.pm = messaging.PubMaster(['carControl', 'controlsState', 'navLateralAssistState'])
+                                   'driverMonitoringState', 'onroadEvents', 'driverAssistance', 'frogpilotCarState'], poll='selfdriveState')
+    self.pm = messaging.PubMaster(['carControl', 'controlsState'])
 
     self.steer_limited_by_safety = False
     self.curvature = 0.0
     self.desired_curvature = 0.0
     self.path_steer = PathSteerHelper()
-    # UI-only nav lane-change arrow; never modifies desired curvature.
-    self.nav_assist = NavLateralAssist(self.params)
     self.aol_standstill_frames = 0
     self.aol_high_speed_temp_event_active = False
     self.aol_temp_fault_frames = 0
@@ -162,8 +158,7 @@ class Controls:
     actuators = CC.actuators
     actuators.longControlState = self.LoC.long_control_state
 
-    # Enable blinkers while DesireHelper lane changing (driver stalk / supported cars).
-    # Nav never sets these — Azera HEV has no software blinker path; UI arrow only.
+    # Enable blinkers while lane changing
     if model_v2.meta.laneChangeState != LaneChangeState.off:
       CC.leftBlinker = model_v2.meta.laneChangeDirection == LaneChangeDirection.left
       CC.rightBlinker = model_v2.meta.laneChangeDirection == LaneChangeDirection.right
@@ -178,8 +173,7 @@ class Controls:
     actuators.accel = float(self.LoC.update(CC.longActive, CS, long_plan.aTarget, long_plan.shouldStop, pid_accel_limits))
 
     # Steering PID loop and lateral MPC
-    # Reset desired curvature to current to avoid violating the limits on engage.
-    # Nav does not enter this path: no route/maneuver curvature bias.
+    # Reset desired curvature to current to avoid violating the limits on engage
     if self.sm.valid['lateralManeuverPlan']:
       new_desired_curvature = self.sm['lateralManeuverPlan'].desiredCurvature if CC.latActive else self.curvature
     else:
@@ -191,9 +185,6 @@ class Controls:
         self.path_steer.reset()
         new_desired_curvature = action_curvature
     self.desired_curvature, curvature_limited = clip_curvature(CS.vEgo, self.desired_curvature, new_desired_curvature, lp.roll)
-
-    # Nav UI arrow only (fork/merge/ramp notice). Outside the curvature pipeline.
-    self.nav_assist.update(CS.vEgo, self.sm)
     lat_delay = self.sm["lateralDelay"].lateralDelay + LAT_SMOOTH_SECONDS
 
     actuators.curvature = self.desired_curvature
@@ -317,13 +308,6 @@ class Controls:
       cs.lateralControlState.torqueState = lac_log
 
     self.pm.send('controlsState', dat)
-
-    # Nav UI state: laneChangeUiArrow only; active stays false (nav never steers).
-    nav_dat = messaging.new_message('navLateralAssistState')
-    nav_dat.valid = CS.canValid
-    nav_dat.navLateralAssistState.active = False
-    nav_dat.navLateralAssistState.laneChangeUiArrow = int(self.nav_assist.lane_change_ui_arrow)
-    self.pm.send('navLateralAssistState', nav_dat)
 
     # carControl
     cc_send = messaging.new_message('carControl')

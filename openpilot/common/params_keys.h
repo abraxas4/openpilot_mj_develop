@@ -97,8 +97,9 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"NavigationEnabledMigrated", {PERSISTENT, BOOL}},
     {"NavDestination", {CLEAR_ON_MANAGER_START | CLEAR_ON_OFFROAD_TRANSITION, JSON}},
     {"NavFavorites", {PERSISTENT, JSON}},
-    {"NavLateralAssistEnabled", {PERSISTENT, BOOL, "1"}},
-    // Reserved for a future DesireHelper virtual-blinker auto lane-change; unused (nav never steers).
+    {"NavLateralAssistEnabled", {PERSISTENT, BOOL, "1"}},  // USE: on-screen lane-hint arrow on/off
+    // Unused. Future virtual-blinker auto LC would consume LaneChangeHint via a carState
+    // adapter into DesireHelper plus a side-lane check (do not steer from nav).
     {"AutoLaneChangeEnabled", {PERSISTENT, BOOL, "0"}},
     {"NetworkMetered", {PERSISTENT, BOOL}},
     {"ObdMultiplexingChanged", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION | CLEAR_ON_OFFROAD_TRANSITION, BOOL}},
