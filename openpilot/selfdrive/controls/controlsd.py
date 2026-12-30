@@ -48,13 +48,14 @@ class Controls:
     self.sm = messaging.SubMaster(['lateralDelay', 'vehicleParameters', 'lateralTorqueParameters', 'modelV2', 'selfdriveState',
                                    'extrinsicsCalibration', 'deviceMotion', 'longitudinalPlan', 'lateralManeuverPlan', 'carState', 'carOutput',
                                    'driverMonitoringState', 'onroadEvents', 'driverAssistance', 'frogpilotCarState',
-                                   'navInstruction', 'navRoute', 'gpsLocation', 'gpsLocationExternal'], poll='selfdriveState')
+                                   'navInstruction'], poll='selfdriveState')
     self.pm = messaging.PubMaster(['carControl', 'controlsState', 'navLateralAssistState'])
 
     self.steer_limited_by_safety = False
     self.curvature = 0.0
     self.desired_curvature = 0.0
     self.path_steer = PathSteerHelper()
+    # UI-only nav lane-change arrow; never modifies desired curvature.
     self.nav_assist = NavLateralAssist(self.params)
     self.aol_standstill_frames = 0
     self.aol_high_speed_temp_event_active = False
@@ -162,8 +163,7 @@ class Controls:
     actuators.longControlState = self.LoC.long_control_state
 
     # Enable blinkers while DesireHelper lane changing (driver stalk / supported cars).
-    # Nav lateral assist intentionally does NOT set these — Azera HEV has no software
-    # blinker path, and the owner wants UI arrows instead of real turn lights.
+    # Nav never sets these — Azera HEV has no software blinker path; UI arrow only.
     if model_v2.meta.laneChangeState != LaneChangeState.off:
       CC.leftBlinker = model_v2.meta.laneChangeDirection == LaneChangeDirection.left
       CC.rightBlinker = model_v2.meta.laneChangeDirection == LaneChangeDirection.right
@@ -178,24 +178,22 @@ class Controls:
     actuators.accel = float(self.LoC.update(CC.longActive, CS, long_plan.aTarget, long_plan.shouldStop, pid_accel_limits))
 
     # Steering PID loop and lateral MPC
-    # Reset desired curvature to current to avoid violating the limits on engage
+    # Reset desired curvature to current to avoid violating the limits on engage.
+    # Nav does not enter this path: no route/maneuver curvature bias.
     if self.sm.valid['lateralManeuverPlan']:
       new_desired_curvature = self.sm['lateralManeuverPlan'].desiredCurvature if CC.latActive else self.curvature
-      self.nav_assist.reset()
     else:
       action_curvature = model_v2.action.desiredCurvature if CC.latActive else self.curvature
       if CC.latActive:
         new_desired_curvature = self.path_steer.blend(model_v2, CS.vEgo, action_curvature,
                                                       model_updated=self.sm.updated['modelV2'])
-        # Comma-nav assist: bias toward upcoming navInstruction / navRoute while a
-        # destination is set. Still passes through clip_curvature below.
-        new_desired_curvature = self.nav_assist.blend(new_desired_curvature, CS.vEgo, self.sm,
-                                                      lat_active=True)
       else:
         self.path_steer.reset()
-        self.nav_assist.reset()
         new_desired_curvature = action_curvature
     self.desired_curvature, curvature_limited = clip_curvature(CS.vEgo, self.desired_curvature, new_desired_curvature, lp.roll)
+
+    # Nav UI arrow only (fork/merge/ramp notice). Outside the curvature pipeline.
+    self.nav_assist.update(CS.vEgo, self.sm)
     lat_delay = self.sm["lateralDelay"].lateralDelay + LAT_SMOOTH_SECONDS
 
     actuators.curvature = self.desired_curvature
@@ -320,10 +318,10 @@ class Controls:
 
     self.pm.send('controlsState', dat)
 
-    # Nav assist UI state (flashing on-screen arrow; never commands car blinkers).
+    # Nav UI state: laneChangeUiArrow only; active stays false (nav never steers).
     nav_dat = messaging.new_message('navLateralAssistState')
     nav_dat.valid = CS.canValid
-    nav_dat.navLateralAssistState.active = bool(self.nav_assist.active)
+    nav_dat.navLateralAssistState.active = False
     nav_dat.navLateralAssistState.laneChangeUiArrow = int(self.nav_assist.lane_change_ui_arrow)
     self.pm.send('navLateralAssistState', nav_dat)
 

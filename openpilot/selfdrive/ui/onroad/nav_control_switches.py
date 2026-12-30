@@ -1,7 +1,7 @@
 """Onroad Generation / Use switches for navigation on the comma 3X driving screen.
 
 GEN  -> NavigationEnabled (starts/stops navd+mapsd; route, guidance, map)
-USE  -> NavLateralAssistEnabled (gates nav lateral steering assist)
+USE  -> NavLateralAssistEnabled (gates on-screen nav lane-change arrow; never steers)
 """
 from __future__ import annotations
 
