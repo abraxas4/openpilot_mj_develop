@@ -10,6 +10,9 @@ from openpilot.common.params import Params
 from openpilot.common.realtime import Ratekeeper
 from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.navigation.helpers import latest_gps_source
+from openpilot.selfdrive.navigation.lane_hint_geometry import (
+  MapboxIntersectionDistanceProvider, apply_lane_hint_route_info,
+)
 from openpilot.selfdrive.navigation.route import along_path, local_meters
 
 REROUTE_DISTANCE = 25
@@ -52,6 +55,8 @@ class RouteEngine:
 
     # Lazy comma API client for the proxy directions path when no Mapbox token is set.
     self.api = None
+    # Provider-agnostic last-intersection distance (Mapbox impl is intentionally minimal).
+    self._lane_hint_provider = MapboxIntersectionDistanceProvider()
 
   def _mapbox_token(self) -> str | None:
     """Directions token: MAPBOX_TOKEN env wins, else persistent MapboxToken param."""
@@ -156,10 +161,13 @@ class RouteEngine:
 
   def send_instruction(self):
     msg = messaging.new_message('navInstruction', valid=True)
+    hint_msg = messaging.new_message('navLaneHintContext', valid=True)
 
     if self.step_idx is None:
       msg.valid = False
+      hint_msg.valid = False
       self.pm.send('navInstruction', msg)
+      self.pm.send('navLaneHintContext', hint_msg)
       return
 
     assert self.route is not None and self.route_geometry is not None and self.last_position is not None
@@ -183,6 +191,14 @@ class RouteEngine:
     msg.navInstruction.timeRemaining = step['duration'] * remaining + sum(s['duration'] for s in future)
 
     self.pm.send('navInstruction', msg)
+
+    # Lane-hint context for UI (one call into the provider-agnostic helper).
+    info = self._lane_hint_provider.route_info({
+      'step': step,
+      'geometry': self.route_geometry[self.step_idx],
+    })
+    apply_lane_hint_route_info(hint_msg, info)
+    self.pm.send('navLaneHintContext', hint_msg)
 
     # Transition to next route segment
     if distance_to_maneuver_along_geometry < -MANEUVER_TRANSITION_THRESHOLD:
@@ -227,7 +243,7 @@ class RouteEngine:
 
 
 def main():
-  pm = messaging.PubMaster(['navInstruction', 'navRoute'])
+  pm = messaging.PubMaster(['navInstruction', 'navRoute', 'navLaneHintContext'])
   sm = messaging.SubMaster(['gpsLocation', 'gpsLocationExternal'])
 
   rk = Ratekeeper(1.0)

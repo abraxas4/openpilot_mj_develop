@@ -97,7 +97,8 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"NavigationEnabledMigrated", {PERSISTENT, BOOL}},
     {"NavDestination", {CLEAR_ON_MANAGER_START | CLEAR_ON_OFFROAD_TRANSITION, JSON}},
     {"NavFavorites", {PERSISTENT, JSON}},
-    {"NavLateralAssistEnabled", {PERSISTENT, BOOL, "1"}},  // USE: on-screen lane-hint arrow on/off
+    {"NavLateralAssistEnabled", {PERSISTENT, BOOL, "1"}},  // USE: on-screen lane-hint guidance on/off
+    {"NavLaneHintManual", {PERSISTENT, JSON}},  // manual fork supplements; see lane_hint_manual.py
     // Unused. Future virtual-blinker auto LC would consume LaneChangeHint via a carState
     // adapter into DesireHelper plus a side-lane check (do not steer from nav).
     {"AutoLaneChangeEnabled", {PERSISTENT, BOOL, "0"}},

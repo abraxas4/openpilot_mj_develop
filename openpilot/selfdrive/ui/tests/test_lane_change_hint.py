@@ -1,49 +1,82 @@
 from pathlib import Path
 
 from openpilot.selfdrive.ui.onroad.lane_change_hint import (
-  LANE_HINT_LOOKAHEAD_S, LANE_HINT_MAX_START_M, LANE_HINT_MIN_START_M,
-  LaneChangeHint, NavLaneAdvisor, hint_window_start_m, in_hint_window,
-  is_lane_change_maneuver, maneuver_direction,
+  HINT_LARGE_WITHIN_M, HINT_START_MOTORWAY_M, HINT_START_NO_DATA_M, HintStage,
+  LaneChangeHint, LaneChangeHintState, NavLaneAdvisor, maneuver_direction,
+  prepare_lane_text, resolve_arrow_start_m,
 )
 
 
 class _Instr:
-  def __init__(self, mtype='fork', modifier='right', distance=80.0):
+  def __init__(self, mtype='fork', modifier='right', distance=800.0):
     self.maneuverType = mtype
     self.maneuverModifier = modifier
     self.maneuverDistance = distance
 
 
+class _HintCtx:
+  def __init__(self, is_motorway=False, has_last=False, last_to_maneuver=0.0):
+    self.isMotorway = is_motorway
+    self.hasLastIntersection = has_last
+    self.lastIntersectionToManeuverM = last_to_maneuver
+
+
 class _CarState:
-  def __init__(self, v_ego=15.0, left_blinker=False, right_blinker=False):
-    self.vEgo = v_ego
+  def __init__(self, left_blinker=False, right_blinker=False):
     self.leftBlinker = left_blinker
     self.rightBlinker = right_blinker
 
 
+class _Gps:
+  def __init__(self, lat=0.0, lon=0.0, bearing=90.0):
+    self.latitude = lat
+    self.longitude = lon
+    self.bearingDeg = bearing
+    self.hasFix = True
+
+
 class _Params:
-  def __init__(self, destination=None, assist_enabled=True):
+  def __init__(self, destination=None, assist_enabled=True, manual=None):
     self._destination = destination
     self._assist_enabled = assist_enabled
+    self._manual = manual
+    self._store = {}
 
   def get(self, key):
     if key == 'NavDestination':
       return self._destination
-    return None
+    if key == 'NavLaneHintManual':
+      return self._manual if self._manual is not None else self._store.get(key)
+    return self._store.get(key)
 
   def get_bool(self, key):
     if key == 'NavLateralAssistEnabled':
       return self._assist_enabled
     return False
 
+  def put(self, key, value, block=True):
+    self._store[key] = value
+
 
 class _SM:
-  def __init__(self, instruction=None, car_state=None, nav_valid=True, nav_alive=True):
-    self.valid = {'navInstruction': nav_valid and instruction is not None}
-    self.alive = {'navInstruction': nav_alive and instruction is not None}
+  def __init__(self, instruction=None, hint_ctx=None, car_state=None, gps=None,
+               nav_valid=True, nav_alive=True, hint_valid=True):
+    self.valid = {
+      'navInstruction': nav_valid and instruction is not None,
+      'navLaneHintContext': hint_valid and hint_ctx is not None,
+      'gpsLocationExternal': gps is not None,
+      'gpsLocation': False,
+      'carState': car_state is not None,
+    }
+    self.alive = {
+      'navInstruction': nav_alive and instruction is not None,
+    }
     self._data = {
       'navInstruction': instruction,
+      'navLaneHintContext': hint_ctx,
       'carState': car_state if car_state is not None else _CarState(),
+      'gpsLocationExternal': gps,
+      'gpsLocation': None,
     }
 
   def __getitem__(self, key):
@@ -53,90 +86,154 @@ class _SM:
 def _advisor(**kwargs) -> NavLaneAdvisor:
   destination = kwargs.pop('destination', {'latitude': 1, 'longitude': 2})
   assist_enabled = kwargs.pop('assist_enabled', True)
+  manual = kwargs.pop('manual', None)
   return NavLaneAdvisor(
-    params=_Params(destination=destination, assist_enabled=assist_enabled),
+    params=_Params(destination=destination, assist_enabled=assist_enabled, manual=manual),
     sm=_SM(**kwargs),
   )
 
 
-class TestTimingConstant:
-  def test_lookahead_constant_is_15s(self):
-    assert LANE_HINT_LOOKAHEAD_S == 15.0
-
-  def test_window_clamped_to_min_max(self):
-    assert hint_window_start_m(1.0) == LANE_HINT_MIN_START_M
-    assert hint_window_start_m(100.0) == LANE_HINT_MAX_START_M
-    assert hint_window_start_m(20.0) == 20.0 * LANE_HINT_LOOKAHEAD_S
-
-  def test_in_window(self):
-    assert in_hint_window(80.0, 15.0)
-    assert not in_hint_window(500.0, 15.0)
+class TestConstants:
+  def test_named_constants(self):
+    assert HINT_START_MOTORWAY_M == 1000.0
+    assert HINT_LARGE_WITHIN_M == 500.0
+    assert HINT_START_NO_DATA_M == 300.0
 
 
-class TestManeuverMapping:
-  def test_fork_merge_directions(self):
-    assert maneuver_direction('fork', 'right') == 1
-    assert maneuver_direction('merge', 'left') == -1
-    assert maneuver_direction('off ramp', 'slight right') == 1
-    assert maneuver_direction('fork', 'straight') == 0
-    assert maneuver_direction('turn', 'right') == 0
-    assert is_lane_change_maneuver('on ramp')
-    assert not is_lane_change_maneuver('roundabout')
+class TestResolveStart:
+  def test_priority_manual_over_mapbox_over_default(self):
+    assert resolve_arrow_start_m(
+      is_motorway=False, has_last_intersection=True, last_intersection_to_maneuver_m=800.0,
+      manual_distance_m=220.0,
+    ) == 220.0
+    assert resolve_arrow_start_m(
+      is_motorway=True, has_last_intersection=False, last_intersection_to_maneuver_m=0.0,
+      manual_distance_m=None,
+    ) == HINT_START_MOTORWAY_M
+    assert resolve_arrow_start_m(
+      is_motorway=False, has_last_intersection=True, last_intersection_to_maneuver_m=1500.0,
+      manual_distance_m=None,
+    ) == HINT_START_MOTORWAY_M
+    assert resolve_arrow_start_m(
+      is_motorway=False, has_last_intersection=False, last_intersection_to_maneuver_m=0.0,
+      manual_distance_m=None,
+    ) == HINT_START_NO_DATA_M
 
 
-class TestNavLaneAdvisorExceptions:
-  def test_use_switch_off(self):
-    assert _advisor(assist_enabled=False, instruction=_Instr()).direction() == 0
-
-  def test_no_destination(self):
-    assert _advisor(destination=None, instruction=_Instr()).direction() == 0
-
-  def test_missing_instruction(self):
-    assert _advisor(instruction=None).direction() == 0
-
-  def test_invalid_instruction(self):
-    assert _advisor(instruction=_Instr(), nav_valid=False).direction() == 0
-
-  def test_stale_instruction(self):
-    assert _advisor(instruction=_Instr(), nav_alive=False).direction() == 0
-
-  def test_unknown_or_non_lane_maneuver(self):
-    assert _advisor(instruction=_Instr(mtype='turn', modifier='right')).direction() == 0
-    assert _advisor(instruction=_Instr(mtype='notification', modifier='')).direction() == 0
-    assert _advisor(instruction=_Instr(mtype='fork', modifier='straight')).direction() == 0
-
-  def test_outside_window(self):
-    assert _advisor(instruction=_Instr(distance=2000.0), car_state=_CarState(v_ego=15.0)).direction() == 0
-
-  def test_driver_blinker_on_clears_hint(self):
-    assert _advisor(
-      instruction=_Instr(mtype='fork', modifier='right', distance=80.0),
-      car_state=_CarState(v_ego=15.0, right_blinker=True),
-    ).direction() == 0
-    assert _advisor(
-      instruction=_Instr(mtype='merge', modifier='left', distance=80.0),
-      car_state=_CarState(v_ego=15.0, left_blinker=True),
-    ).direction() == 0
+class TestExceptions:
+  def test_use_off_destination_missing_invalid(self):
+    assert _advisor(assist_enabled=False, instruction=_Instr()).state().direction == 0
+    assert _advisor(destination=None, instruction=_Instr()).state().direction == 0
+    assert _advisor(instruction=None).state().direction == 0
+    assert _advisor(instruction=_Instr(), nav_valid=False).state().direction == 0
+    assert _advisor(instruction=_Instr(mtype='turn', modifier='right')).state().direction == 0
 
 
-class TestNavLaneAdvisorActive:
-  def test_fork_right_in_window(self):
-    assert _advisor(
-      instruction=_Instr(mtype='fork', modifier='right', distance=80.0),
-      car_state=_CarState(v_ego=15.0),
-    ).direction() == 1
+class TestStartAndStages:
+  def test_no_data_starts_at_300_already_in_large_band(self):
+    # Default start (300 m) is inside the 500 m large band, so first show is large.
+    ctx = _HintCtx(has_last=False)
+    st = _advisor(instruction=_Instr(distance=400.0), hint_ctx=ctx).state()
+    assert st.stage == HintStage.none  # outside 300 m default
 
-  def test_merge_left_in_window(self):
-    assert _advisor(
-      instruction=_Instr(mtype='merge', modifier='left', distance=100.0),
-      car_state=_CarState(v_ego=20.0),
-    ).direction() == -1
+    st = _advisor(instruction=_Instr(distance=250.0), hint_ctx=ctx).state()
+    assert st.direction == 1
+    assert st.stage == HintStage.large
+    assert st.distance_m == 250.0
 
-  def test_off_ramp_right_in_window(self):
-    assert _advisor(
-      instruction=_Instr(mtype='off ramp', modifier='slight right', distance=70.0),
-      car_state=_CarState(v_ego=12.0),
-    ).direction() == 1
+  def test_motorway_small_then_large(self):
+    ctx = _HintCtx(is_motorway=True)
+    st = _advisor(instruction=_Instr(distance=1100.0), hint_ctx=ctx).state()
+    assert st.stage == HintStage.none
+    st = _advisor(instruction=_Instr(distance=900.0), hint_ctx=ctx).state()
+    assert st.stage == HintStage.small
+    st = _advisor(instruction=_Instr(distance=400.0), hint_ctx=ctx).state()
+    assert st.stage == HintStage.large
+
+  def test_text_only_while_intersection_remains(self):
+    # Last intersection 200 m before maneuver; ego still 600 m out.
+    ctx = _HintCtx(has_last=True, last_to_maneuver=200.0)
+    st = _advisor(instruction=_Instr(modifier='right', distance=600.0), hint_ctx=ctx).state()
+    assert st.direction == 1
+    assert st.stage == HintStage.none
+    assert st.text == "직진 차로 중 가장 오른쪽으로"
+
+    st = _advisor(instruction=_Instr(modifier='left', distance=600.0), hint_ctx=ctx).state()
+    assert st.text == "직진 차로 중 가장 왼쪽으로"
+
+  def test_arrow_after_last_intersection(self):
+    ctx = _HintCtx(has_last=True, last_to_maneuver=200.0)
+    st = _advisor(instruction=_Instr(distance=150.0), hint_ctx=ctx).state()
+    assert st.stage == HintStage.large
+    assert st.text == ""
+
+  def test_manual_overrides_default(self):
+    manual = [{
+      'latitude': 0.0, 'longitude': 0.0, 'approachHeadingDeg': 90.0, 'direction': 'right',
+      'distanceFromLastIntersectionM': 700.0, 'targetLane': 3,
+    }]
+    ctx = _HintCtx(has_last=False)
+    st = _advisor(
+      instruction=_Instr(distance=650.0),
+      hint_ctx=ctx,
+      manual=manual,
+      gps=_Gps(0.0, 0.0, 90.0),
+    ).state()
+    assert st.stage == HintStage.small
+
+  def test_manual_lane_text_while_waiting(self):
+    manual = [{
+      'latitude': 0.0, 'longitude': 0.0, 'approachHeadingDeg': 90.0, 'direction': 'right',
+      'distanceFromLastIntersectionM': 200.0, 'targetLane': 2,
+    }]
+    # Still before last intersection per provider, so text phase; lane label from manual.
+    ctx = _HintCtx(has_last=True, last_to_maneuver=200.0)
+    st = _advisor(
+      instruction=_Instr(distance=600.0),
+      hint_ctx=ctx,
+      manual=manual,
+      gps=_Gps(0.0, 0.0, 90.0),
+    ).state()
+    assert st.stage == HintStage.none
+    assert st.text == "2차로로"
+
+
+class TestBlinkerStateMachine:
+  def test_same_direction_blinker_hides_then_small_only(self):
+    ctx = _HintCtx(has_last=False)
+    advisor = _advisor(
+      instruction=_Instr(distance=200.0),
+      hint_ctx=ctx,
+      car_state=_CarState(right_blinker=True),
+    )
+    assert advisor.state().stage == HintStage.none
+    assert advisor.state().direction == 0
+
+    advisor._sm = _SM(
+      instruction=_Instr(distance=200.0),
+      hint_ctx=ctx,
+      car_state=_CarState(right_blinker=False),
+    )
+    st = advisor.state()
+    assert st.direction == 1
+    assert st.stage == HintStage.small  # even within 500 m, stay small after blinker
+
+  def test_instruction_change_resets(self):
+    ctx = _HintCtx(has_last=False)
+    advisor = _advisor(
+      instruction=_Instr(mtype='fork', modifier='right', distance=200.0),
+      hint_ctx=ctx,
+      car_state=_CarState(right_blinker=True),
+    )
+    assert advisor.state().direction == 0
+    advisor._sm = _SM(
+      instruction=_Instr(mtype='merge', modifier='left', distance=200.0),
+      hint_ctx=ctx,
+      car_state=_CarState(),
+    )
+    st = advisor.state()
+    assert st.direction == -1
+    assert st.stage == HintStage.large  # fresh instruction: large allowed again
 
 
 class TestControlsHasNoNav:
@@ -145,31 +242,30 @@ class TestControlsHasNoNav:
     text = path.read_text()
     for needle in (
       'nav_assist', 'NavLateralAssist', 'navLateralAssistState', 'navInstruction',
-      'nav_lateral_assist', 'NavLaneAdvisor', 'LaneChangeHint',
+      'nav_lateral_assist', 'NavLaneAdvisor', 'LaneChangeHint', 'navLaneHintContext',
     ):
       assert needle not in text, f'controlsd still references {needle}'
 
 
 class _FixedHint(LaneChangeHint):
-  def __init__(self, direction: int):
-    self._direction = direction
+  def __init__(self, state: LaneChangeHintState):
+    self._state = state
 
-  def direction(self) -> int:
-    return self._direction
+  def state(self) -> LaneChangeHintState:
+    return self._state
 
 
 class TestArrowUsesOnlyInterface:
-  def test_hint_interface_contract(self):
-    assert _FixedHint(1).direction() == 1
-    assert _FixedHint(-1).direction() == -1
-    assert _FixedHint(0).direction() == 0
+  def test_hint_contract(self):
+    assert maneuver_direction('fork', 'right') == 1
+    assert prepare_lane_text(1) == "직진 차로 중 가장 오른쪽으로"
+    st = _FixedHint(LaneChangeHintState(1, HintStage.large, "", 100.0)).state()
+    assert st.stage == HintStage.large
 
   def test_widget_source_uses_only_hint_interface(self):
-    # Avoid importing raylib: assert the widget module wires through LaneChangeHint only.
     path = Path(__file__).resolve().parents[1] / 'onroad' / 'nav_lane_change_arrow.py'
     src = path.read_text()
     assert 'LaneChangeHint' in src
-    assert 'self._hint.direction()' in src
+    assert 'self._hint.state()' in src
     assert 'navInstruction' not in src
-    assert 'navLateralAssistState' not in src
-    assert 'NavDestination' not in src
+    assert 'navLaneHintContext' not in src

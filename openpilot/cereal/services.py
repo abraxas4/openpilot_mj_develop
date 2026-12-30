@@ -46,6 +46,7 @@ _services: dict[str, tuple] = {
   "carState": (True, 100., 10),
   "frogpilotCarState": (True, 100., 10),
   "navLateralAssistState": (True, 100., 10),
+  "navLaneHintContext": (True, 1., 10),
   "carControl": (True, 100., 10),
   "carOutput": (True, 100., 10),
   "longitudinalPlan": (True, 20., 10),

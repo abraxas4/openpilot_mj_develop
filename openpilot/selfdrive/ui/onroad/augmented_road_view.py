@@ -53,7 +53,7 @@ class AugmentedRoadView(CameraView):
     self.driver_state_renderer = DriverStateRenderer()
     self._nav_destination_button = self._child(NavDestinationButton())
     self._nav_control_switches = self._child(NavControlSwitches())
-    self._nav_lane_change_arrow = self._child(NavLaneChangeArrow())  # LaneChangeHint display only
+    self._nav_lane_change_arrow = self._child(NavLaneChangeArrow())  # LaneChangeHint stages only
     self._navigation = self._child(NavigationPanel())
 
   def _show_navigation(self) -> bool:

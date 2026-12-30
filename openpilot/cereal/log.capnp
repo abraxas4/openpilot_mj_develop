@@ -2655,7 +2655,7 @@ struct Event {
     # DON'T change the ID (e.g. @107)
     # DON'T change which struct it points to
     navLateralAssistState @107 :Custom.NavLateralAssistState;
-    customReserved1 @108 :Custom.CustomReserved1;
+    navLaneHintContext @108 :Custom.NavLaneHintContext;
     frogpilotCarParams @109 :Custom.FrogPilotCarParams;
     frogpilotCarState @110 :Custom.FrogPilotCarState;
     customReserved4 @111 :Custom.CustomReserved4;

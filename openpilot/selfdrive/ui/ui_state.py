@@ -71,6 +71,7 @@ class UIState:
         "gpsLocationExternal",
         "gpsLocation",
         "navInstruction",
+        "navLaneHintContext",
         "carOutput",
         "carControl",
         "frogpilotCarState",

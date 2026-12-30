@@ -11,13 +11,19 @@ $Cxx.namespace("cereal");
 # DON'T change the identifier (e.g. @0x81c2f05a394cf4af)
 
 struct NavLateralAssistState @0x81c2f05a394cf4af {
-  # Reserved / unused: lane-change UI hints now come from UI-side LaneChangeHint
-  # (NavLaneAdvisor). Kept in the schema to avoid cereal churn.
+  # Reserved / unused (UI LaneChangeHint no longer reads this). Kept to avoid churn.
   active @0 :Bool;
   laneChangeUiArrow @1 :Int8;
 }
 
-struct CustomReserved1 @0xaedffd8f31e7b55d {
+# Published by navd for UI lane-change hints. Official NavInstruction unchanged.
+struct NavLaneHintContext @0xaedffd8f31e7b55d {
+  # True only when the route provider is confident this approach is motorway-only.
+  isMotorway @0 :Bool;
+  # True when lastIntersectionToManeuverM is known (provider found an intersection).
+  hasLastIntersection @1 :Bool;
+  # Meters from the last known intersection before the maneuver to the maneuver.
+  lastIntersectionToManeuverM @2 :Float32;
 }
 
 struct FrogPilotCarParams @0xf35cc4560bbf6ec2 {

@@ -162,7 +162,7 @@ class TestEndToEnd(TileServerCase):
     self.enterContext(patch('requests.get', return_value=mapbox_response([
       {'geometry': {'coordinates': [[0, -0.01], [0, 0.01]]}, 'distance': 2224, 'duration': 100, 'bannerInstructions': []}])))
     with OpenpilotPrefix():
-      pm = messaging.PubMaster(['navInstruction', 'navRoute', 'gpsLocationExternal'])
+      pm = messaging.PubMaster(['navInstruction', 'navRoute', 'navLaneHintContext', 'gpsLocationExternal'])
       sm = messaging.SubMaster(['gpsLocation', 'gpsLocationExternal', 'navRoute'])
       values = {'NavDestination': dict(destination)}
       navd = route_engine(messaging.SubMaster(['gpsLocation', 'gpsLocationExternal']), pm, values)
