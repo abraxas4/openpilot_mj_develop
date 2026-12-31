@@ -51,6 +51,9 @@ ADJ_WIDTH_MAX_M = 4.2
 ADJ_EDGE_GAP_MIN_M = 1.0
 ADJ_EDGE_STD_MAX = 1.0
 ADJ_STABLE_S = 1.0
+# Left and U-turn ALC only when the left road edge sits just beyond the target lane.
+# A farther edge means the adjacent space may be an oncoming lane.
+LEFT_EDGE_GAP_MAX_M = 2.0
 PARAM_CACHE_S = 1.0
 PROMPTED_MAX = 256
 
@@ -88,6 +91,29 @@ def adjacent_lane_evidence(m, direction) -> bool:
 def already_in_turn_lane(m, direction) -> bool:
   """True when the model shows no adjacent lane on the turn side."""
   return not adjacent_lane_evidence(m, direction)
+
+
+def left_edge_gap_m(m) -> float | None:
+  """Distance from the left target-lane outer line to the left road edge, or None."""
+  try:
+    gaps = []
+    for idx in ADJ_IDXS:
+      y_out = -1.0 * float(m.laneLines[0].y[idx])
+      y_edge = -1.0 * float(m.roadEdges[0].y[idx])
+      if not (math.isfinite(y_out) and math.isfinite(y_edge)):
+        return None
+      gaps.append(y_edge - y_out)
+    return min(gaps)
+  except (AttributeError, IndexError, TypeError, ValueError):
+    return None
+
+
+def same_direction_left_lane(m) -> bool:
+  """True only when the left adjacent lane looks like the last same-direction lane."""
+  if not adjacent_lane_evidence(m, -1):
+    return False
+  gap = left_edge_gap_m(m)
+  return gap is not None and ADJ_EDGE_GAP_MIN_M < gap <= LEFT_EDGE_GAP_MAX_M
 
 
 class AdjacentLaneStability:
@@ -457,8 +483,11 @@ class NavLaneChangeAdvisor(LaneChangeAdvisor):
     seen_min = TURN_FIRST_SEEN_MIN_M if is_turn else FIRST_SEEN_MIN_M
     seen = self._first_seen.get(mid)
     evidence = adjacent_lane_evidence(model_v2, direction)
+    uturn = is_turn and str(getattr(target, 'modifier', '') or '').strip().lower() == 'uturn'
+    if is_turn and direction < 0:
+      evidence = same_direction_left_lane(model_v2)
     stable = self._stability.update(evidence, direction, now)
-    if is_turn and already_in_turn_lane(model_v2, direction):
+    if is_turn and (already_in_turn_lane(model_v2, direction) or (direction < 0 and not evidence)):
       return LaneChangeProposal(reason='turn_lane', keep_ok=True, **base)
     start_ok = (
       keep_ok
@@ -478,7 +507,7 @@ class NavLaneChangeAdvisor(LaneChangeAdvisor):
       self._log_evidence(model_v2, direction, dist, v_ego)
     return LaneChangeProposal(
       direction=direction, maneuver_id=mid, distance_m=dist,
-      start_ok=start_ok, keep_ok=keep_ok, nudgeless_ok=stable and evidence, reason=reason,
+      start_ok=start_ok, keep_ok=keep_ok, nudgeless_ok=(stable and evidence and not uturn), reason=reason,
     )
 
   def _route_lateral(self, nav, now: float) -> float | None:

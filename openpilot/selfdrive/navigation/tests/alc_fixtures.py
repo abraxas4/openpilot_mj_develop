@@ -3,6 +3,11 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+def left_turn_model():
+  """Same-direction left lane: left road edge sits 1.5 m beyond the outer line."""
+  return model_stub(edge_y=(-6.75, 9.0))
+
+
 def model_stub(lane_y=(-5.25, -1.75, 1.75, 5.25), edge_y=(-9.0, 9.0),
                probs=(0.9, 0.9, 0.9, 0.9), edge_std=(0.2, 0.2)):
   n = 33

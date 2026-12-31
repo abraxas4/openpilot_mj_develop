@@ -13,7 +13,7 @@ from openpilot.common.swaglog import cloudlog
 from opendbc.car.car_helpers import interfaces
 from opendbc.car.vehicle_model import VehicleModel
 from openpilot.selfdrive.controls.lib.drive_helpers import PathSteerHelper, clip_curvature
-from openpilot.selfdrive.controls.lib.nav_turn_assist import NavTurnAssist
+from openpilot.selfdrive.controls.lib.nav_turn_assist import NavTurnAssist, apply_nav_turn_assist
 from openpilot.selfdrive.controls.lib.latcontrol import LatControl
 from openpilot.selfdrive.controls.lib.latcontrol_pid import LatControlPID
 from openpilot.selfdrive.controls.lib.latcontrol_angle import LatControlAngle, STEER_ANGLE_SATURATION_THRESHOLD
@@ -59,6 +59,8 @@ class Controls:
     self.desired_curvature = 0.0
     self.path_steer = PathSteerHelper()
     self.nav_turn_assist = NavTurnAssist(self.params, self.CP)
+    self._nav_turn_assist_latched = False
+    self._nav_turn_assist_failed_logged = False
     self.aol_standstill_frames = 0
     self.aol_high_speed_temp_event_active = False
     self.aol_temp_fault_frames = 0
@@ -191,8 +193,8 @@ class Controls:
         self.path_steer.reset()
         new_desired_curvature = action_curvature
     lat_delay = self.sm["lateralDelay"].lateralDelay + LAT_SMOOTH_SECONDS
-    new_desired_curvature = self.nav_turn_assist.update(
-      new_desired_curvature, CS, self.sm, self.curvature, self.VM, lp, lat_delay,
+    new_desired_curvature = apply_nav_turn_assist(
+      self, new_desired_curvature, CS, self.sm, self.curvature, self.VM, lp, lat_delay,
       active=CC.latActive and not self.sm.valid['lateralManeuverPlan'])
     self.desired_curvature, curvature_limited = clip_curvature(CS.vEgo, self.desired_curvature, new_desired_curvature, lp.roll)
 

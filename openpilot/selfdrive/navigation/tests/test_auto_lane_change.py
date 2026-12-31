@@ -9,10 +9,10 @@ import pytest
 
 from openpilot.selfdrive.controls.lib.desire_helper import LANE_CHANGE_SPEED_MIN
 from openpilot.selfdrive.navigation.auto_lane_change import (
-  ADJ_STABLE_S, NavLaneChangeAdvisor, adjacent_lane_evidence,
+  ADJ_STABLE_S, NavLaneChangeAdvisor, adjacent_lane_evidence, same_direction_left_lane,
 )
 from openpilot.selfdrive.navigation.tests.alc_fixtures import (
-  CarSide, Clock, NavSide, Params, car_params, context, gps, instruction, model_stub,
+  CarSide, Clock, NavSide, Params, car_params, context, gps, instruction, left_turn_model, model_stub,
   route_msg, straight_route,
 )
 
@@ -48,15 +48,22 @@ def _ready(clock=None, *, distance=650.0, v_ego=25.0, **nav_kw):
   return adv, nav, car, clock
 
 
-def _two_counted(adv, nav, car, clock, d0, d1, **nav_kw):
+def _model_for(nav_kw):
+  if nav_kw.get('modifier') in ('left', 'uturn'):
+    return left_turn_model()
+  return model_stub()
+
+
+def _two_counted(adv, nav, car, clock, d0, d1, model=None, **nav_kw):
+  model = model if model is not None else _model_for(nav_kw)
   clock.advance(1.1)
   _publish_fix(nav, clock)
   _publish_nav(nav, clock, d0, **nav_kw)
-  adv.evaluate(car, model_stub(), clock.t)
+  adv.evaluate(car, model, clock.t)
   clock.advance(1.0)
   _publish_fix(nav, clock)
   _publish_nav(nav, clock, d1, **nav_kw)
-  return adv.evaluate(car, model_stub(), clock.t)
+  return adv.evaluate(car, model, clock.t)
 
 
 class TestAdvisor:
@@ -344,8 +351,49 @@ class TestAdvisor:
     proposal = _two_counted(adv, nav, car, clock, 260.0, 240.0, mtype='turn', modifier='left', motorway=False)
     assert proposal.start_ok
     adv.on_prompt(proposal, clock.t)
-    again = adv.evaluate(car, model_stub(), clock.t)
+    again = adv.evaluate(car, left_turn_model(), clock.t)
     assert again.start_ok is False
+
+  def test_left_and_uturn_reject_oncoming_side_gap(self):
+    # Default left edge is 3.75 m beyond the outer line, which can be an oncoming lane.
+    assert adjacent_lane_evidence(model_stub(), -1) is True
+    assert same_direction_left_lane(model_stub()) is False
+    assert same_direction_left_lane(left_turn_model()) is True
+    for modifier in ('left', 'uturn'):
+      adv, nav, car, clock = _ready(distance=450.0, mtype='turn', modifier=modifier, motorway=False, v_ego=12.0)
+      proposal = _two_counted(
+        adv, nav, car, clock, 260.0, 240.0, model=model_stub(),
+        mtype='turn', modifier=modifier, motorway=False,
+      )
+      assert proposal.start_ok is False
+      assert proposal.reason == 'turn_lane'
+
+  def test_left_turn_blocked_when_already_leftmost(self):
+    adv, nav, car, clock = _ready(distance=450.0, mtype='turn', modifier='left', motorway=False, v_ego=12.0)
+    leftmost = left_turn_model()
+    leftmost.laneLineProbs[0] = 0.1
+    proposal = _two_counted(
+      adv, nav, car, clock, 260.0, 240.0, model=leftmost,
+      mtype='turn', modifier='left', motorway=False,
+    )
+    assert proposal.start_ok is False
+    assert proposal.reason == 'turn_lane'
+
+  def test_uturn_requires_driver_nudge(self):
+    adv, nav, car, clock = _ready(distance=450.0, mtype='turn', modifier='uturn', motorway=False, v_ego=12.0)
+    proposal = _two_counted(adv, nav, car, clock, 260.0, 240.0, mtype='turn', modifier='uturn', motorway=False)
+    assert proposal.start_ok
+    for _ in range(25):
+      proposal = adv.evaluate(car, left_turn_model(), clock.t)
+      clock.advance(0.05)
+    assert proposal.nudgeless_ok is False
+    adv, nav, car, clock = _ready(distance=450.0, mtype='turn', modifier='left', motorway=False, v_ego=12.0)
+    _two_counted(adv, nav, car, clock, 260.0, 240.0, mtype='turn', modifier='left', motorway=False)
+    left = None
+    for _ in range(25):
+      left = adv.evaluate(car, left_turn_model(), clock.t)
+      clock.advance(0.05)
+    assert left.nudgeless_ok is True
 
   def test_hint_stage_large_is_required_for_motorway(self):
     assert LANE_CHANGE_SPEED_MIN < 15.0

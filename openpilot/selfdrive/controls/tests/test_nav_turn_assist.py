@@ -10,14 +10,19 @@ import pytest
 from openpilot.common.realtime import DT_CTRL
 from openpilot.selfdrive.controls.lib.drive_helpers import scheduled_lat_accel_limit, scheduled_max_curvature
 from openpilot.selfdrive.controls.lib.nav_turn_assist import (
-  AlongTrackEstimator, DriverIntent, NavTurnAssist, RouteCurvatureProfile,
-  curvature_allowance, driver_intent_curvature, speed_weight,
+  AlongTrackEstimator, DriverIntent, NavTurnAssist, RouteCurvatureProfile, _RouteBuild,
+  curvature_allowance, driver_intent_curvature, low_speed_blend, low_speed_scale, speed_weight,
 )
 
 
+def _integrate(y, x):
+  if hasattr(np, 'trapezoid'):
+    return np.trapezoid(y, x)
+  return np.trapz(y, x)  # noqa: NPY201 - NumPy 1.26 in this environment
+
+
 def _heading_change_deg(profile):
-  integrate = np.trapz  # noqa: NPY201 - this environment is NumPy 1.26
-  return float(np.degrees(integrate(profile.kappa, profile.s)))
+  return float(np.degrees(_integrate(profile.kappa, profile.s)))
 
 
 def _corner(leg=50.0, right=True):
@@ -93,8 +98,9 @@ def test_lookahead_samples_true_edge():
   s_after = edge - la + 1.5
   assert profile.kappa_at(s_before + la) < 0.03
   assert profile.kappa_at(s_after + la) >= 0.03
-  # The sample used by the assist is exactly s_est + la, never a later vertex.
-  assert abs((s_after + la) - (s_after + la)) < 1e-9
+  sampled = s_after + la
+  assert abs(sampled - (s_after + la)) < 1e-9
+  assert profile.kappa_at(sampled) >= 0.03
 
 
 def test_cross_track_on_segment():
@@ -309,6 +315,117 @@ def test_closed_loop_right_corner():
 
 def test_speed_cap_at_25_kph():
   assert curvature_allowance(25 / 3.6) <= 0.080 + 1e-3
+
+
+def test_low_speed_blend_and_scale_interpolate():
+  assert low_speed_blend(12.0 / 3.6) == 1.0
+  assert low_speed_scale(12.0 / 3.6) == 1.18
+  assert low_speed_blend(18.0 / 3.6) == 0.85
+  assert low_speed_scale(18.0 / 3.6) == 1.0
+  mid_blend = low_speed_blend(15.0 / 3.6)
+  mid_scale = low_speed_scale(15.0 / 3.6)
+  assert 0.85 < mid_blend < 1.0
+  assert 1.0 < mid_scale < 1.18
+  assert low_speed_blend(15.1 / 3.6) < mid_blend
+  assert low_speed_scale(15.1 / 3.6) < mid_scale
+
+
+def test_toggle_off_does_no_route_work():
+  params = SimpleNamespace(get_bool=lambda key: False, get=lambda key: {'latitude': 0.0})
+  assist = NavTurnAssist(params, SimpleNamespace(brand='hyundai'))
+  coords = [SimpleNamespace(longitude=i * 0.0002, latitude=0.0) for i in range(40)]
+  sm = _MapSM()
+  sm.valid['navRoute'] = True
+  sm.data['navRoute'] = SimpleNamespace(coordinates=coords)
+  cs = SimpleNamespace(vEgo=4.0, steeringTorque=0.0, steeringPressed=False, steeringAngleDeg=0.0, steeringRateDeg=0.0)
+  out = assist.update(0.03, cs, sm, 0.0, _VM(), SimpleNamespace(angleOffsetDeg=0.0, roll=0.0), 0.2, True)
+  assert out == 0.03
+  assert assist._route.key is None
+  assert assist._route.profile.ready is False
+
+
+def test_heading_keeps_integrating_while_paused():
+  assist, profile = _assist_on_corner()
+  corner_s = float(profile.s[int(np.argmax(profile.kappa >= 0.03))])
+  assist._est.s_est = corner_s - 4.0
+  cs = SimpleNamespace(vEgo=4.0, steeringTorque=0.0, steeringPressed=False, steeringAngleDeg=0.0, steeringRateDeg=0.0)
+  assist.update(0.0, cs, _MapSM(distance=8.0), 0.05, _VM(), SimpleNamespace(angleOffsetDeg=0.0, roll=0.0), 0.2, True)
+  before = assist._psi_ego
+  for _ in range(20):
+    assist.update(0.0, cs, _MapSM(distance=8.0), 0.05, _VM(), SimpleNamespace(angleOffsetDeg=0.0, roll=0.0), 0.2, False)
+  # 20 cycles at 4 m/s and 0.05 1/m is 0.04 rad of heading.
+  assert assist._psi_ego > before + 0.03
+
+
+def test_release_fades_and_next_curve_ramps_in():
+  assist, profile = _assist_on_corner()
+  corner_s = float(profile.s[int(np.argmax(profile.kappa >= 0.03))])
+  assist._est.s_est = corner_s - 4.0
+  cs = SimpleNamespace(vEgo=4.0, steeringTorque=0.0, steeringPressed=False, steeringAngleDeg=0.0, steeringRateDeg=0.0)
+  last = 0.0
+  for _ in range(80):
+    last = assist.update(0.0, cs, _MapSM(distance=8.0), 0.0, _VM(), SimpleNamespace(angleOffsetDeg=0.0, roll=0.0), 0.2, True)
+  assert last > 0.02
+  faded = assist.update(0.0, cs, _MapSM(distance=8.0), 0.0, _VM(), SimpleNamespace(angleOffsetDeg=0.0, roll=0.0), 0.2, False)
+  assert 0.0 < faded < last
+  for _ in range(int(0.35 / DT_CTRL)):
+    faded = assist.update(0.0, cs, _MapSM(distance=8.0), 0.0, _VM(), SimpleNamespace(angleOffsetDeg=0.0, roll=0.0), 0.2, False)
+  assert abs(faded) < 1e-6
+  assert assist._w == 0.0
+  assist._est.s_est = corner_s - 4.0
+  assist._est.available = True
+  assist._est.on_route = True
+  first = assist.update(0.0, cs, _MapSM(distance=8.0), 0.0, _VM(), SimpleNamespace(angleOffsetDeg=0.0, roll=0.0), 0.2, True)
+  assert assist._w < 0.2
+  assert first < last
+
+
+def test_long_loop_heading_does_not_wrap():
+  radius = 40.0
+  ang = np.linspace(0.0, 1.5 * np.pi, int(radius * 1.5 * np.pi / 2.0) + 1)
+  profile = RouteCurvatureProfile.from_local_xy(radius * np.sin(ang), -radius * (1.0 - np.cos(ang)))
+  assert profile.ready
+  assert np.all(np.diff(profile.psi) >= -1e-6)
+  assert abs(math.degrees(profile.psi[-1] - profile.psi[0]) - 270.0) <= 5.0
+  mid = 0.5 * float(profile.s[-1])
+  assert profile.kappa_at(mid) > 0.02
+
+
+def test_long_loop_direction_conflict_uses_feature_span():
+  radius = 40.0
+  ang = np.linspace(0.0, 1.5 * np.pi, int(radius * 1.5 * np.pi / 2.0) + 1)
+  profile = RouteCurvatureProfile.from_local_xy(radius * np.sin(ang), -radius * (1.0 - np.cos(ang)))
+  assist, _ = _assist_on_corner()
+  assist._route.profile = profile
+  feature = profile.features[0]
+  start, end, sign, _ = feature
+  assert end - start > 50.0
+  assist._est.s_est = start + 5.0
+  cs = SimpleNamespace(vEgo=8.0)
+  # Opposite maneuver near the far end of the loop, well away from the midpoint.
+  dist = (end - 5.0) - assist._est.s_est
+  assert assist._direction_conflict(_MapSM(distance=dist, modifier='left'), cs, sign) is True
+
+
+def test_fifty_km_route_cycle_stays_under_1ms():
+  import time
+  # 50 km eastbound on the equator, one point every 20 m. No real place coordinates.
+  n = 2501
+  coords = [SimpleNamespace(longitude=(i * 20.0) / 111320.0, latitude=0.0) for i in range(n)]
+  route = SimpleNamespace(coordinates=coords)
+  build = _RouteBuild()
+  build.observe(route)
+  peak = 0.0
+  cycles = 0
+  while not build.profile.ready and cycles < 20000:
+    started = time.perf_counter()
+    build.step()
+    peak = max(peak, time.perf_counter() - started)
+    cycles += 1
+  assert build.profile.ready
+  assert float(build.profile.s[-1]) > 49000.0
+  assert peak < 0.001
+  assert cycles > 1
 
 
 def test_sign_convention_right_is_positive():

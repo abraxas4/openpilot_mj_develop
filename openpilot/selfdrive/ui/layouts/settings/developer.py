@@ -10,6 +10,13 @@ from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.ui.lib.multilang import tr, tr_noop
 from openpilot.system.ui.widgets import DialogResult
 
+
+def _nav_turn_assist_enabled(params) -> bool:
+  try:
+    return bool(params.get_bool("NavTurnAssistEnabled"))
+  except Exception:
+    return True
+
 # Description constants
 DESCRIPTIONS = {
   'enable_adb': tr_noop(
@@ -114,7 +121,7 @@ class DeveloperLayout(Widget):
     self._nav_turn_assist_toggle = toggle_item(
       lambda: tr("Nav Turn Assist"),
       description=lambda: tr(DESCRIPTIONS["nav_turn_assist"]),
-      initial_state=self._params.get_bool("NavTurnAssistEnabled"),
+      initial_state=_nav_turn_assist_enabled(self._params),
       callback=self._on_nav_turn_assist_enabled,
     )
     self._nav_destination = nav_destination_item(
@@ -162,8 +169,10 @@ class DeveloperLayout(Widget):
     # Hide non-release toggles on release builds
     # TODO: we can do an onroad cycle, but alpha long toggle requires a deinit function to re-enable radar and not fault
     for item in (self._joystick_toggle, self._long_maneuver_toggle, self._lat_maneuver_toggle, self._alpha_long_toggle,
-                 self._navigation_toggle, self._nav_lateral_assist_toggle, self._nav_turn_assist_toggle, self._nav_destination):
+                 self._navigation_toggle, self._nav_lateral_assist_toggle, self._nav_destination):
       item.set_visible(not self._is_release)
+    # The owner uses turn assist on release builds too.
+    self._nav_turn_assist_toggle.set_visible(True)
 
     self._nav_destination.action_item.refresh()
 
@@ -195,10 +204,10 @@ class DeveloperLayout(Widget):
       ("AlphaLongitudinalEnabled", self._alpha_long_toggle),
       ("NavigationEnabled", self._navigation_toggle),
       ("NavLateralAssistEnabled", self._nav_lateral_assist_toggle),
-      ("NavTurnAssistEnabled", self._nav_turn_assist_toggle),
       ("ShowDebugInfo", self._ui_debug_toggle),
     ):
       item.action_item.set_state(self._params.get_bool(key))
+    self._nav_turn_assist_toggle.action_item.set_state(_nav_turn_assist_enabled(self._params))
 
   def _on_navigation_enabled(self, state: bool):
     self._params.put_bool("NavigationEnabled", state, block=True)

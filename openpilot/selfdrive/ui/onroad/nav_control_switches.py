@@ -11,6 +11,13 @@ import raylib_nb as rl
 
 from openpilot.cereal import log
 from openpilot.common.params import Params
+
+
+def _param_bool(params, key, default=False):
+  try:
+    return bool(params.get_bool(key))
+  except Exception:
+    return default
 from openpilot.selfdrive.controls.lib.auto_lane_change_controller import alc_indicator, bsm_available
 from openpilot.selfdrive.ui import UI_BORDER_SIZE
 from openpilot.selfdrive.ui.onroad.nav_destination_button import BTN_SIZE, MARGIN
@@ -49,7 +56,7 @@ class NavControlSwitches(Widget):
     self._gen = Toggle(initial_state=self._params.get_bool("NavigationEnabled"), callback=self._on_gen)
     self._use = Toggle(initial_state=self._params.get_bool("NavLateralAssistEnabled"), callback=self._on_use)
     self._alc = Toggle(initial_state=self._params.get_bool("AutoLaneChangeEnabled"), callback=self._on_alc)
-    self._trn = Toggle(initial_state=self._params.get_bool("NavTurnAssistEnabled"), callback=self._on_trn)
+    self._trn = Toggle(initial_state=_param_bool(self._params, "NavTurnAssistEnabled", True), callback=self._on_trn)
     # Label column + toggle; height covers four rows, growing upward from the NAV icon.
     height = 4 * TOGGLE_H + 3 * ROW_GAP
     self._label_w = LABEL_W
@@ -71,7 +78,7 @@ class NavControlSwitches(Widget):
     gen = self._params.get_bool("NavigationEnabled")
     use = self._params.get_bool("NavLateralAssistEnabled")
     alc = self._params.get_bool("AutoLaneChangeEnabled")
-    trn = self._params.get_bool("NavTurnAssistEnabled")
+    trn = _param_bool(self._params, "NavTurnAssistEnabled", True)
     if self._gen.get_state() != gen:
       self._gen.set_state(gen)
     if self._use.get_state() != use:

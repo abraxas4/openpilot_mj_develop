@@ -14,7 +14,7 @@ from openpilot.selfdrive.navigation.auto_lane_change import NavLaneChangeAdvisor
 from openpilot.selfdrive.navigation.kakao_directions import kakao_response_to_steps
 from openpilot.selfdrive.navigation.navd import RouteEngine
 from openpilot.selfdrive.navigation.tests.alc_fixtures import (
-  CarSide, Clock, NavSide, Params, car_params, gps, model_stub, route_msg,
+  CarSide, Clock, NavSide, Params, car_params, gps, left_turn_model, route_msg,
 )
 from openpilot.selfdrive.navigation.tests.test_lane_hint_e2e import (
   REVIEWED_ROUTE_SHAPE, _StaticRouting, _last_builders, _sample_path, guides_on_line,
@@ -51,7 +51,8 @@ def drive_alc(spec, *, alc=True, v_ego=_V_EGO, car=None, hook=None, gps_fix=True
 
   ctl = AutoLaneChangeController(car_params(), params, loader=loader, clock=clock)
   dh = DesireHelper()
-  model = model_stub()
+  # Left edge close enough that a left-turn change can still be offered.
+  model = left_turn_model()
   frames_per = max(1, int(round(20.0 / v_ego / DT_MDL)))
   records = []
   changing_since = None

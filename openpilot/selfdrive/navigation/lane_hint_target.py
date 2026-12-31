@@ -3,7 +3,7 @@
 navd fills official NavInstruction.allManeuvers and uses select_lane_hint_index
 to choose which step's navLaneHintContext to publish. NavLaneAdvisor runs the
 same function on that list so both agree on the upcoming fork/ramp or turn.
-Turns are display only.
+Turn ALC, when the driver enables it, is decided in auto_lane_change.py.
 """
 from __future__ import annotations
 
@@ -79,7 +79,7 @@ def select_lane_hint_index(maneuvers) -> int | None:
   """Pick the upcoming lane-intent maneuver or turn, looking past pass-through steps.
 
   maneuvers: ordered, first = current step (items with .type/.modifier/.distance).
-  A guide that names a side (keep/bear) stops lookahead. Turns are display only.
+  A guide that names a side (keep/bear) stops lookahead. Turn ALC is decided separately.
   No distance filter: a lane maneuver just passed stays selected so HINT_END_M
   and auto-record still run. Lookahead is not capped; the advisor already
   shows nothing beyond 1000 m.
