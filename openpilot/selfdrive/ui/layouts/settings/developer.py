@@ -1,5 +1,5 @@
 from openpilot.common.params import Params
-from openpilot.selfdrive.nav_assist.ui.nav_destination import nav_destination_item
+from openpilot.selfdrive.nav_assist.ui_hook import NavSettingsSection  # nav_assist
 from openpilot.selfdrive.ui.widgets.ssh_key import ssh_key_item
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.widgets import Widget
@@ -10,12 +10,6 @@ from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.ui.lib.multilang import tr, tr_noop
 from openpilot.system.ui.widgets import DialogResult
 
-
-def _nav_turn_assist_enabled(params) -> bool:
-  try:
-    return bool(params.get_bool("NavTurnAssistEnabled"))
-  except Exception:
-    return True
 
 # Description constants
 DESCRIPTIONS = {
@@ -32,22 +26,6 @@ DESCRIPTIONS = {
     "On this car, openpilot defaults to the car's built-in ACC instead of openpilot's longitudinal control. " +
     "Enable this to switch to openpilot longitudinal control. " +
     "Changing this setting will restart openpilot if the car is powered on."
-  ),
-  'navigation': tr_noop(
-    "Generation switch: starts turn-by-turn navigation (navd/mapsd) with a route map. " +
-    "Also available as GEN on the driving screen. Set a destination below or from comma connect."
-  ),
-  'nav_lateral_assist': tr_noop(
-    "Use switch: show lane-change guidance (arrow / text / screen flash) while a destination is set. " +
-    "Nav never steers; lane changes use the blinker stalk. Also available as USE on the driving screen. Default on."
-  ),
-  'nav_turn_assist': tr_noop(
-    "Follow the route's own turns, complex curves, and exit loops. Stronger at low speed. " +
-    "The driver keeps the wheel. Default on."
-  ),
-  'nav_destination': tr_noop(
-    "Open the destination menu: Korean address search, latitude/longitude, favorites, and save/clear. " +
-    "Same menu as the onroad NAV icon. Needs KakaoRestApiKey (preferred) or MapboxToken for address search."
   ),
 }
 
@@ -106,28 +84,7 @@ class DeveloperLayout(Widget):
       enabled=lambda: not ui_state.engaged,
     )
 
-    self._navigation_toggle = toggle_item(
-      lambda: tr("Navigation (Alpha)"),
-      description=lambda: tr(DESCRIPTIONS["navigation"]),
-      initial_state=self._params.get_bool("NavigationEnabled"),
-      callback=self._on_navigation_enabled,
-    )
-    self._nav_lateral_assist_toggle = toggle_item(
-      lambda: tr("Nav Lateral Assist"),
-      description=lambda: tr(DESCRIPTIONS["nav_lateral_assist"]),
-      initial_state=self._params.get_bool("NavLateralAssistEnabled"),
-      callback=self._on_nav_lateral_assist_enabled,
-    )
-    self._nav_turn_assist_toggle = toggle_item(
-      lambda: tr("Nav Turn Assist"),
-      description=lambda: tr(DESCRIPTIONS["nav_turn_assist"]),
-      initial_state=_nav_turn_assist_enabled(self._params),
-      callback=self._on_nav_turn_assist_enabled,
-    )
-    self._nav_destination = nav_destination_item(
-      lambda: tr("Destination"),
-      description=lambda: tr(DESCRIPTIONS["nav_destination"]),
-    )
+    self._nav_settings = NavSettingsSection(self._params)  # nav_assist
 
     self._ui_debug_toggle = toggle_item(
       lambda: tr("UI Debug Mode"),
@@ -145,10 +102,7 @@ class DeveloperLayout(Widget):
       self._long_maneuver_toggle,
       self._lat_maneuver_toggle,
       self._alpha_long_toggle,
-      self._navigation_toggle,
-      self._nav_lateral_assist_toggle,
-      self._nav_turn_assist_toggle,
-      self._nav_destination,
+      *self._nav_settings.items,  # nav_assist
       self._ui_debug_toggle,
     ], line_separator=True, spacing=0)
 
@@ -168,13 +122,9 @@ class DeveloperLayout(Widget):
 
     # Hide non-release toggles on release builds
     # TODO: we can do an onroad cycle, but alpha long toggle requires a deinit function to re-enable radar and not fault
-    for item in (self._joystick_toggle, self._long_maneuver_toggle, self._lat_maneuver_toggle, self._alpha_long_toggle,
-                 self._navigation_toggle, self._nav_lateral_assist_toggle, self._nav_destination):
+    for item in (self._joystick_toggle, self._long_maneuver_toggle, self._lat_maneuver_toggle, self._alpha_long_toggle):
       item.set_visible(not self._is_release)
-    # The owner uses turn assist on release builds too.
-    self._nav_turn_assist_toggle.set_visible(True)
-
-    self._nav_destination.action_item.refresh()
+    self._nav_settings.update(self._is_release)  # nav_assist
 
     # CP gating
     if ui_state.CP is not None:
@@ -202,21 +152,9 @@ class DeveloperLayout(Widget):
       ("LongitudinalManeuverMode", self._long_maneuver_toggle),
       ("LateralManeuverMode", self._lat_maneuver_toggle),
       ("AlphaLongitudinalEnabled", self._alpha_long_toggle),
-      ("NavigationEnabled", self._navigation_toggle),
-      ("NavLateralAssistEnabled", self._nav_lateral_assist_toggle),
       ("ShowDebugInfo", self._ui_debug_toggle),
     ):
       item.action_item.set_state(self._params.get_bool(key))
-    self._nav_turn_assist_toggle.action_item.set_state(_nav_turn_assist_enabled(self._params))
-
-  def _on_navigation_enabled(self, state: bool):
-    self._params.put_bool("NavigationEnabled", state, block=True)
-
-  def _on_nav_lateral_assist_enabled(self, state: bool):
-    self._params.put_bool("NavLateralAssistEnabled", state, block=True)
-
-  def _on_nav_turn_assist_enabled(self, state: bool):
-    self._params.put_bool("NavTurnAssistEnabled", state, block=True)
 
   def _on_enable_ui_debug(self, state: bool):
     self._params.put_bool("ShowDebugInfo", state, block=True)

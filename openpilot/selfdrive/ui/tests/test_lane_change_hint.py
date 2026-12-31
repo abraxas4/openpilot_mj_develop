@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 
 from openpilot.selfdrive.nav_assist.common.maneuver import ManeuverKind
-from openpilot.selfdrive.ui.onroad.lane_change_hint import (
+from openpilot.selfdrive.nav_assist.hint.advisor import (
   HINT_LARGE_WITHIN_M, HINT_START_MOTORWAY_M, HINT_START_NO_DATA_M, HintStage,
   LaneChangeHint, LaneChangeHintState, NavLaneAdvisor, TURN_ARROW_START_M,
   TURN_LARGE_WITHIN_M, TURN_TEXT_START_M, maneuver_direction,
@@ -513,9 +513,9 @@ class _FixedHint(LaneChangeHint):
 
 
 class TestAdvisorMove:
-  def test_ui_shim_subclasses_core(self):
+  def test_advisor_import_is_the_core(self):
     from openpilot.selfdrive.nav_assist.hint.advisor import NavLaneAdvisor as CoreAdvisor
-    assert issubclass(NavLaneAdvisor, CoreAdvisor)
+    assert NavLaneAdvisor is CoreAdvisor
 
   def test_core_advisor_has_no_ui_import(self):
     path = Path(__file__).resolve().parents[2] / 'nav_assist' / 'hint' / 'advisor.py'

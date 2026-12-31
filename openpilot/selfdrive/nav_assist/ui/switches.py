@@ -88,7 +88,6 @@ class NavControlSwitches(Widget):
     if self._trn.get_state() != trn:
       self._trn.set_state(trn)
     ui_state.navigation_enabled = gen
-    ui_state.nav_lateral_assist_enabled = use
 
   def _on_gen(self, state: bool):
     self._params.put_bool("NavigationEnabled", state, block=True)
@@ -96,7 +95,6 @@ class NavControlSwitches(Widget):
 
   def _on_use(self, state: bool):
     self._params.put_bool("NavLateralAssistEnabled", state, block=True)
-    ui_state.nav_lateral_assist_enabled = state
 
   def _on_alc(self, state: bool):
     self._params.put_bool("AutoLaneChangeEnabled", state, block=True)

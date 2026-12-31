@@ -12,7 +12,7 @@ import raylib_nb as rl
 
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.selfdrive.ui import UI_BORDER_SIZE
-from openpilot.selfdrive.ui.onroad.lane_change_hint import (
+from openpilot.selfdrive.nav_assist.hint.advisor import (
   HintStage, LaneChangeHint, LaneChangeHintState, NavLaneAdvisor,
 )
 from openpilot.selfdrive.nav_assist.ui.arrow_geometry import chevron_polygons
@@ -60,7 +60,10 @@ class NavLaneChangeArrow(Widget):
   def __init__(self, hint: LaneChangeHint | None = None):
     super().__init__()
     self.set_enabled(False)  # overlay must not steal touches
-    self._hint = hint if hint is not None else NavLaneAdvisor()
+    if hint is None:
+      from openpilot.selfdrive.ui.ui_state import ui_state
+      hint = NavLaneAdvisor(params=ui_state.params, sm=ui_state.sm)
+    self._hint = hint
     self._alpha = FirstOrderFilter(0.0, 0.12, 1 / 60.0)
     self._blink_t0 = time.monotonic()
     self._blink_key = None

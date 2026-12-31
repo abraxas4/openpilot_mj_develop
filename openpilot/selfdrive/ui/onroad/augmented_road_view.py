@@ -4,14 +4,11 @@ from openpilot.cereal import log
 from openpilot.cereal.visionipc import VisionStreamType
 from openpilot.selfdrive.ui import UI_BORDER_SIZE
 from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
-from openpilot.selfdrive.ui.onroad.alert_renderer import AlertRenderer, get_alert
+from openpilot.selfdrive.ui.onroad.alert_renderer import AlertRenderer
 from openpilot.selfdrive.ui.onroad.driver_state import DriverStateRenderer
 from openpilot.selfdrive.ui.onroad.hud_renderer import HudRenderer
 from openpilot.selfdrive.ui.onroad.model_renderer import ModelRenderer
-from openpilot.selfdrive.nav_assist.ui.switches import NavControlSwitches
-from openpilot.selfdrive.nav_assist.ui.destination_button import NavDestinationButton
-from openpilot.selfdrive.nav_assist.ui.arrow import NavLaneChangeArrow
-from openpilot.selfdrive.nav_assist.ui.panel import NavigationPanel
+from openpilot.selfdrive.nav_assist.ui_hook import NavOnroadOverlay  # nav_assist
 from openpilot.selfdrive.ui.onroad.cameraview import CameraView
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.common.transformations.camera import DEVICE_CAMERAS, DeviceCameraConfig, view_frame_from_device_frame
@@ -51,14 +48,7 @@ class AugmentedRoadView(CameraView):
     self._hud_renderer = HudRenderer()
     self.alert_renderer = AlertRenderer()
     self.driver_state_renderer = DriverStateRenderer()
-    self._nav_destination_button = self._child(NavDestinationButton())
-    self._nav_control_switches = self._child(NavControlSwitches())
-    self._nav_lane_change_arrow = self._child(NavLaneChangeArrow())  # LaneChangeHint stages only
-    self._navigation = self._child(NavigationPanel())
-
-  def _show_navigation(self) -> bool:
-    # Match mici: show while nav is enabled with a destination, hide under alerts.
-    return bool(ui_state.navigation_enabled and ui_state.nav_destination_set and get_alert(ui_state.sm) is None)
+    self._nav_overlay = self._child(NavOnroadOverlay())  # nav_assist
 
   def _render(self, rect):
     # Only render when system is started to avoid invalid data access
@@ -93,23 +83,12 @@ class AugmentedRoadView(CameraView):
     # Draw all UI overlays
     self.model_renderer.render(self._content_rect)
     self._hud_renderer.render(self._content_rect)
-    # Lane-change hint (cyan flash + large arrow); does not know about nav messages.
-    self._nav_lane_change_arrow.render(self._content_rect)
+    self._nav_overlay.render_hint(self._content_rect)  # nav_assist
     self.alert_renderer.render(self._content_rect)
     self.driver_state_renderer.render(self._content_rect)
 
-    # Map + turn guidance (right side, above bottom NAV controls / below debug text)
-    show_navigation = self._show_navigation()
-    self._navigation.set_visible(show_navigation)
-    if show_navigation:
-      self._navigation.layout_in(self._content_rect)
-      self._navigation.render(self._navigation.rect)
-
-    # GEN/USE switches + destination icon (drawn last so they stay reachable)
-    self._nav_destination_button.layout_in(self._content_rect)
-    self._nav_control_switches.layout_in(self._content_rect)
-    self._nav_control_switches.render(self._nav_control_switches.rect)
-    self._nav_destination_button.render(self._nav_destination_button.rect)
+    # Custom UI extension point - add custom overlays here
+    self._nav_overlay.render_controls(self._content_rect)  # nav_assist
 
     # End clipping region
     rl.end_scissor_mode()
@@ -118,12 +97,7 @@ class AugmentedRoadView(CameraView):
     self._draw_border(rect)
 
   def _handle_mouse_press(self, mouse_pos):
-    # Let nav controls handle their own taps without toggling the sidebar.
-    if self._nav_destination_button.contains_point(mouse_pos):
-      return
-    if self._nav_control_switches.contains_point(mouse_pos):
-      return
-    if self._navigation.contains_point(mouse_pos):
+    if self._nav_overlay.contains_point(mouse_pos):  # nav_assist
       return
     if self._click_callback is not None:
       self._click_callback()
@@ -242,9 +216,9 @@ class AugmentedRoadView(CameraView):
     return self._cached_matrix
 
   def close(self):
-    navigation = getattr(self, '_navigation', None)
-    if navigation is not None:
-      navigation.close()
+    overlay = getattr(self, '_nav_overlay', None)
+    if overlay is not None:
+      overlay.close()  # nav_assist
     super().close()
 
 

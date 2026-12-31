@@ -152,5 +152,5 @@ def test_both_chevrons_render_pixels():
 
 class _InactiveHint:
   def state(self):
-    from openpilot.selfdrive.ui.onroad.lane_change_hint import LaneChangeHintState
+    from openpilot.selfdrive.nav_assist.hint.advisor import LaneChangeHintState
     return LaneChangeHintState.inactive()

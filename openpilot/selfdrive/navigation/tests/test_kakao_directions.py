@@ -14,7 +14,7 @@ from openpilot.selfdrive.nav_assist.navd.lane_hint_context import (
 )
 from openpilot.selfdrive.nav_assist.routing.provider import FallbackRoutingProvider, select_routing_provider
 from openpilot.selfdrive.nav_assist.common.maneuver import is_lane_change_maneuver
-from openpilot.selfdrive.ui.onroad.lane_change_hint import HintStage, NavLaneAdvisor
+from openpilot.selfdrive.nav_assist.hint.advisor import HintStage, NavLaneAdvisor
 
 
 def _guide(name, x, y, distance, duration, gtype, guidance, road_index):
