@@ -6,7 +6,7 @@ _SRC = Path(__file__).resolve().parents[1] / 'modeld.py'
 
 def test_modeld_imports_only_controller():
   text = _SRC.read_text()
-  assert 'nav_assist.alc.controller' in text
+  assert 'nav_assist.modeld_hook' in text
   assert 'openpilot.selfdrive.navigation' not in text
   assert 'openpilot.selfdrive.ui' not in text
 

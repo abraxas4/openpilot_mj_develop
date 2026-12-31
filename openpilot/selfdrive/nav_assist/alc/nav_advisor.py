@@ -777,8 +777,8 @@ class NavLaneChangeAdvisor(LaneChangeAdvisor):
       return
 
 
-def create_advisor(CP, params):
-  return NavLaneChangeAdvisor(CP, params)
+def create_advisor(CP, params, nav_sm_factory=None):
+  return NavLaneChangeAdvisor(CP, params, nav_sm_factory=nav_sm_factory)
 
 
 _ = (DT_MDL, NO_PROPOSAL, SimpleNamespace)

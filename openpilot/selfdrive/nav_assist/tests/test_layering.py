@@ -23,8 +23,6 @@ FORK_MODULES = (
 # (importer path relative to repo, imported module). Shrinks as hooks replace these.
 ALLOWLIST = {
   ('openpilot/selfdrive/controls/controlsd.py', 'openpilot.selfdrive.controls.lib.nav_turn_assist'),
-  ('openpilot/selfdrive/controls/lib/desire_helper.py', 'openpilot.selfdrive.nav_assist.alc.request'),
-  ('openpilot/selfdrive/modeld/modeld.py', 'openpilot.selfdrive.nav_assist.alc.controller'),
   ('openpilot/selfdrive/ui/onroad/augmented_road_view.py', 'openpilot.selfdrive.ui.onroad.nav_control_switches'),
   ('openpilot/selfdrive/ui/onroad/augmented_road_view.py', 'openpilot.selfdrive.ui.onroad.nav_destination_button'),
   ('openpilot/selfdrive/ui/onroad/augmented_road_view.py', 'openpilot.selfdrive.ui.onroad.nav_lane_change_arrow'),
