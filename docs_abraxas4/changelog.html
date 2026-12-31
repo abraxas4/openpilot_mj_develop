@@ -89,7 +89,7 @@
 
 <h1>openpilot_mj_develop</h1>
 <p class="subtitle">
-  Branch <code>main</code> &middot;
+  Branch <code>cursor/nav-lateral-assist-1f2a</code> &middot;
   Fork <code>abraxas4/openpilot_mj_develop</code> &middot;
   Hyundai Azera HEV 6th Gen &middot; comma 3x
 </p>
@@ -137,8 +137,8 @@
             ┌───────────────┼────────────────┐
             │               │                │
      <span class="hlo">Temp fault</span>      <span class="hlo">High-speed</span>       <span class="hlr">Standstill</span>
-     1s debounce    steer fault       5초 후 해제
-     유지             1s debounce       brake hold 시
+     0.2s debounce  steer fault       5초 후 해제
+     유지             0.2s debounce     brake hold 시
                      유지               즉시 해제
 </pre>
   </div>
@@ -152,7 +152,7 @@
     </div>
     <div class="files">
       <span class="file">selfdrive/controls/controlsd.py</span>
-      <span class="file">selfdrive/car/hyundai/carcontroller.py</span>
+      <span class="file">opendbc_repo/opendbc/car/hyundai/carcontroller.py</span>
     </div>
   </div>
 
@@ -165,16 +165,15 @@
       </ul>
     </div>
     <div class="files">
-      <span class="file">selfdrive/pandad/pandad.py</span>
+      <span class="file">openpilot/selfdrive/pandad/pandad.cc</span>
     </div>
   </div>
 
   <div class="feature">
     <h3><span class="tag tag-ctrl">control</span> Temp Fault Debounce</h3>
     <div class="detail">
-      Hyundai MDPS가 발생시키는 일시적 steering fault를 1초간 debounce 처리.
-      주행 중(moving) fault가 깜빡여도 lateral 제어가 끊기지 않음.
-      고속에서 <code>steerUnavailable</code> flicker도 controlsd 레벨에서 debounce.
+      AOL이고 80 km/h 이상일 때 일시적 steering fault를 0.2초 debounce.
+      <code>steerFaultTemporary</code>, <code>steerTempUnavailable</code> flicker를 controlsd에서 처리.
     </div>
     <div class="files">
       <span class="file">selfdrive/controls/controlsd.py</span>
@@ -186,8 +185,7 @@
     <div class="detail">
       <ul>
         <li>정차 시 AOL lateral을 즉시 해제하지 않고 <strong>5초 delay</strong> 후 해제</li>
-        <li>주행 중 lateral drop 시 <strong>3초간 hold</strong>하여 일시적 끊김 방지</li>
-        <li>브레이크 홀드 진입 시에는 불필요한 조향 차단</li>
+        <li>브레이크를 밟으면 AOL 일시 fault debounce를 쓰지 않음</li>
       </ul>
     </div>
   </div>
@@ -211,7 +209,7 @@
       30 km/h 이하에서 화면과 같은 <code>modelV2.position</code> 곡률로 조향을 연다.
       다만 <strong>~4 m 경로가 이미 꺾인 뒤</strong>에만 연다.
       <ul>
-        <li>가까운 경로 |κ| &lt; 0.02 (아직 직선) → action 유지. 15 m UI만 보고 먼저 꺾지 않음</li>
+        <li>가까운 경로 |κ| &lt; 0.08 (아직 직선) → action 유지. 15 m UI만 보고 먼저 꺾지 않음</li>
         <li>action이 경로와 반대(옆차) → action 유지</li>
         <li>좌우로 진동할 때만 action으로 되돌림. 같은 쪽 y 증가는 흔들림이 아님</li>
         <li>중간 속도는 표준편차 0.8 m 게이트 유지</li>
@@ -438,7 +436,7 @@
   │  origin  → https://github.com/abraxas4/openpilot_mj_develop.git  (push 대상)
   └  upstream → https://github.com/commaai/openpilot.git              (upstream 동기화 전용)
 
-  ※ commaai/openpilot 을 fork → <span class="hlg">main</span> 브랜치에서 커스텀 개발
+  ※ commaai/openpilot 을 fork → 이 문서 브랜치 <span class="hlg">cursor/nav-lateral-assist-1f2a</span>
 
 
 <span class="hl">Level 1 — Submodules (.gitmodules)</span>
@@ -446,18 +444,18 @@
   ┌─────────────────┬─────────────────────────┬──────────────┬────────────────────────────────────────┐
   │ path            │ fork 여부               │ 고정 커밋    │ 실제 remote origin                     │
   ├─────────────────┼─────────────────────────┼──────────────┼────────────────────────────────────────┤
-  │ opendbc_repo/   │ <span class="hlg">abraxas4/opendbc  ★</span>     │ frogpilot_port│ github.com/abraxas4/opendbc.git        │
-  │                 │ (upstream: commaai)     │ branch       │                                        │
+  │ opendbc_repo/   │ <span class="hlg">abraxas4/opendbc  ★</span>     │ 772618621    │ github.com/abraxas4/opendbc.git        │
+  │                 │ (upstream: commaai)     │              │                                        │
   ├─────────────────┼─────────────────────────┼──────────────┼────────────────────────────────────────┤
-  │ panda/          │ commaai 직접 참조       │ b19b66a6     │ github.com/commaai/panda.git           │
+  │ panda/          │ commaai 직접 참조       │ 2ac5253dd    │ github.com/commaai/panda.git           │
   ├─────────────────┼─────────────────────────┼──────────────┼────────────────────────────────────────┤
-  │ msgq_repo/      │ commaai 직접 참조       │ b7688b9b     │ github.com/commaai/msgq.git            │
+  │ msgq_repo/      │ commaai 직접 참조       │ 42554d0a6    │ github.com/commaai/msgq.git            │
   ├─────────────────┼─────────────────────────┼──────────────┼────────────────────────────────────────┤
-  │ rednose_repo/   │ commaai 직접 참조       │ 7ffefa3d     │ github.com/commaai/rednose.git         │
+  │ rednose_repo/   │ commaai 직접 참조       │ b0113ffe5    │ github.com/commaai/rednose.git         │
   ├─────────────────┼─────────────────────────┼──────────────┼────────────────────────────────────────┤
-  │ teleoprtc_repo/ │ commaai 직접 참조       │ 22df5778     │ github.com/commaai/teleoprtc.git       │
+  │ teleoprtc_repo/ │ commaai 직접 참조       │ f19ceb455    │ github.com/commaai/teleoprtc.git       │
   ├─────────────────┼─────────────────────────┼──────────────┼────────────────────────────────────────┤
-  │ tinygrad_repo/  │ 3rd-party               │ 7cbfa189     │ github.com/tinygrad/tinygrad.git       │
+  │ tinygrad_repo/  │ 3rd-party               │ 9ae5c0bd3    │ github.com/tinygrad/tinygrad.git       │
   └─────────────────┴─────────────────────────┴──────────────┴────────────────────────────────────────┘
 
   ★ = 커스터마이즈된 서브모듈 (abraxas4 fork)
@@ -474,7 +472,7 @@
         │ submodule (직접)                                   │ submodule (fork)
         ▼                                                    ▼
   commaai/opendbc ─────────── fork ───────────▶ abraxas4/opendbc
-        │                                          (frogpilot_port branch)
+        │                                          (772618621)
         │                                          커스텀 추가:
         │                                          · TPMS11 CAN 파싱
         │                                          · CarState tpms 필드
@@ -512,7 +510,7 @@
   <div class="feature">
     <h3><span class="tag tag-infra">fork</span> abraxas4/opendbc — 유일한 커스텀 서브모듈</h3>
     <div class="detail">
-      opendbc만 abraxas4 fork를 사용. <code>frogpilot_port</code> 브랜치에 커스텀 커밋이 추가되어 있음:
+      opendbc만 abraxas4 fork를 사용. 현재 고정 커밋은 <code>772618621</code> (<code>mj_v1.0_merge</code>):
       <ul>
         <li><code>CarState</code>에 <code>tpms</code> 필드 추가</li>
         <li>Hyundai <strong>TPMS11</strong> CAN 메시지 파싱 — FL/FR/RL/RR 공기압(PSI)</li>
@@ -539,7 +537,7 @@
       <br><br>
       <strong>결과:</strong>
       <ul>
-        <li>opendbc_repo는 <code>frogpilot_port</code> 브랜치의 특정 커밋(<code>ed4c0869</code>)에 고정</li>
+        <li>opendbc_repo는 커밋 <code>772618621</code>에 고정</li>
         <li>panda/msgq 등은 commaai 원본의 특정 커밋에 고정 (detached HEAD)</li>
         <li>부모 repo에서 <code>git submodule update</code> 실행 시 고정된 커밋으로 checkout됨</li>
         <li>서브모듈을 업데이트하려면 서브모듈 내에서 pull → 부모 repo에서 새 커밋 SHA를 commit</li>
@@ -554,7 +552,7 @@
 </div>
 
 <footer>
-  openpilot_mj_develop &middot; branch <code>main</code> &middot; abraxas4
+  openpilot_mj_develop &middot; branch <code>cursor/nav-lateral-assist-1f2a</code> &middot; abraxas4
 </footer>
 
 </div>

@@ -24,8 +24,8 @@ flowchart TB
 
   subgraph L3
     direction LR
-    SD["Layer3 Selfdrived<br/>mismatch_counter<br/>slow_speed_engage"]
-    HG["Layer3 HyundaiFaultGate<br/>interruptRateCan2 only<br/>allow counter increment<br/>allow controlsMismatch trigger"]
+    SD["Layer3 SelfdriveD<br/>mismatch_counter<br/>slow_speed_engage"]
+    HG["Layer3 SelfdriveD 내부 가드<br/>별도 클래스 없음<br/>interruptRateCan2 단독"]
     EV["Layer3 OnroadEvents<br/>pedalPressed<br/>controlsMismatch<br/>steerOverride"]
     SD --> HG
     HG --> EV
@@ -33,8 +33,8 @@ flowchart TB
 
   subgraph L4
     direction LR
-    CT["Layer4 Controlsd<br/>state machine<br/>engage request<br/>lateral active"]
-    CC["Layer4 CarController<br/>apply CS and CP"]
+    CT["Layer4 controlsd<br/>latActive<br/>AOL"]
+    CC["Layer4 carcontroller<br/>opendbc hyundai"]
     CT --> CC
   end
 
@@ -76,9 +76,11 @@ flowchart TB
 
 적용한 가드의 의미:
 
-- 현대 + 저속 조건에서, `interruptRateCan2` 단독 fault일 때는
-  - `mismatch_counter` 누적을 막고
-  - 카운터 기반 `controlsMismatch` 트리거도 막음
+- 코드 위치: `openpilot/selfdrive/selfdrived/selfdrived.py`의 `SelfdriveD`
+- Hyundai + `SlowSpeedEngage` + 8.33 m/s 미만 + `interruptRateCan2` 단독 fault일 때
+  - 0.7초 동안 `mismatch_counter` 누적을 막음
+  - 그 사이 카운터 기반 `controlsMismatch`도 막음
+- Hyundai + `SlowSpeedEngage`이면 카운터 한도는 400, 아니면 200
 - 단, 진짜 안전 불일치(`safety mismatch`)나 `safetyRxChecksInvalid`는 그대로 즉시 감지
 
 즉, 이번 수정은 "안전 로직 해제"가 아니라 "특정 노이즈/경계 조건 오탐 억제"입니다.

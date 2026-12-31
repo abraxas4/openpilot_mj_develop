@@ -161,7 +161,7 @@ float neuron(float inputs[], float weights[], int n, float bias) {
 
 <div class="card">
   <div class="term">사전학습 모델 <span class="eng">Pre-trained Model</span></div>
-  <p>이미 학습이 완료된 신경망을 파일로 저장한 것입니다. openpilot의 <code>driving_policy.onnx</code>가 이것입니다.</p>
+  <p>이미 학습이 완료된 신경망을 파일로 저장한 것입니다. 이 저장소의 <code>driving_supercombo.onnx</code>가 이것입니다.</p>
   <p>이 파일에는 수십억 개의 W,b 숫자가 저장되어 있습니다. 기기는 이 파일을 불러와 실행만 합니다.</p>
   <div class="example">
     <strong>비유:</strong> 임베디드 펌웨어에서 ROM에 구워진 캘리브레이션 테이블과 같습니다.<br>
@@ -184,7 +184,7 @@ float neuron(float inputs[], float weights[], int n, float bias) {
   </pre>
   <div class="example">
     <strong>openpilot 적용:</strong><br>
-    <code>driving_supercombo.onnx</code> (또는 <code>driving_vision.onnx</code>)<br>
+    <code>driving_supercombo.onnx</code><br>
     → tinygrad가 이를 읽어 Adreno 630 GPU용 코드로 변환해 실행합니다.
   </div>
 </div>

@@ -151,9 +151,8 @@
                      │      신경망 모델 (고정, 학습 불가)      │
                      └─────────────────────────────────────┘
 
-  카메라 ──▶ <span class="hlr">driving_vision.onnx</span> (46MB)  ──▶ 차선/전방차/경로 인식
-             <span class="hlr">driving_policy.onnx</span> (14MB) ──▶ 조향/가감속 명령
-             <span class="hlr">dmonitoring_model.onnx</span>      ──▶ 운전자 상태 인식
+  카메라 ──▶ <span class="hlr">driving_supercombo.onnx</span> (약 70MB) ──▶ 차선/전방차/경로/조향
+             <span class="hlr">dmonitoring_model.onnx</span> (약 7.8MB) ──▶ 운전자 상태 인식
              ↑
      comma.ai 서버에서 사전학습된 모델 (변경 불가)
 
@@ -310,12 +309,11 @@
   <div class="card">
     <h3><span class="tag tag-no">불가</span> 신경망 모델 온디바이스 재학습</h3>
     <div class="body">
-      <code>driving_vision.onnx</code>, <code>driving_policy.onnx</code>는 고정된 사전학습 모델.
+      <code>driving_supercombo.onnx</code>는 고정된 사전학습 모델.
       comma 3x에서 직접 재학습 불가 (연산 자원 부족, 데이터 수천 시간 필요).
     </div>
     <div class="files">
-      <span class="file">selfdrive/modeld/models/driving_vision.onnx</span>
-      <span class="file">selfdrive/modeld/models/driving_policy.onnx</span>
+      <span class="file">openpilot/selfdrive/modeld/models/driving_supercombo.onnx</span>
     </div>
   </div>
 

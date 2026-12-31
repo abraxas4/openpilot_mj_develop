@@ -307,7 +307,7 @@
   <p><span class="badge b-ok">적용 후</span>
   그 max 계수를 속도별로 바꿨고, 저속 조향 목표는 가까운 코너일 때만 UI 경로를 씁니다.</p>
   <ul>
-    <li>30 km/h 이하: 횡가속도 5.0 m/s², 횡저크 8.0 m/s³, 곡률 캡 0.35 /m.
+    <li>30 km/h 이하: 횡가속도 5.0 m/s², 횡저크 12.0 m/s³, 곡률 캡 0.35 /m.
       <strong>가까운 ~4 m 경로가 이미 꺾이면</strong> 그 경로 곡률을 조향 목표에 사용.
       15 m UI만 꺾이고 가까운 길이 아직 직선이면 action 유지 (옆차 앞으로 먼저 꺾지 않음).
       모델 action이 경로와 반대면 action 유지.</li>
@@ -623,7 +623,7 @@ else:
     <div class="arrow">↓<span>v_ego = max(vEgo, 1.0)</span></div>
     <div class="node warn">
       <div class="t">1) 횡저크 레이트 제한</div>
-      <div class="d">Δκ ≤ jerk(v) / v² · 0.01 s<br>저속 8.0, 고속 6.0 m/s³</div>
+      <div class="d">Δκ ≤ jerk(v) / v² · 0.01 s<br>저속 12.0, 고속 6.0 m/s³</div>
     </div>
     <div class="arrow">↓</div>
     <div class="node warn">
@@ -650,7 +650,7 @@ LOW_SPEED_MAX_CURVATURE = <span class="o">0.35</span>      <span class="c"># 저
 MAX_LATERAL_JERK = <span class="o">5.0</span>              <span class="c"># 고속 평탄 ×1.20 → 6.0</span>
 MAX_LATERAL_ACCEL_NO_ROLL = <span class="o">3.0</span>     <span class="c"># 고속 평탄 ×1.20 → 3.6</span>
 LOW_SPEED_MAX_LAT_ACCEL = <span class="o">5.0</span>
-LOW_SPEED_MAX_LAT_JERK = <span class="o">8.0</span>
+LOW_SPEED_MAX_LAT_JERK = <span class="o">12.0</span>
 MIN_SPEED = <span class="o">1.0</span>                     <span class="c"># clip 계산용 하한</span>
 </pre>
 
@@ -859,14 +859,14 @@ MAX_ANGLE_CONSECUTIVE_FRAMES = <span class="o">2</span>
       <td>0</td>
       <td>가까운 경로가 꺾이면 경로 곡률 100%. 아니면 action</td>
       <td>5.0 m/s²</td>
-      <td>8.0 m/s³</td>
+      <td>12.0 m/s³</td>
     </tr>
     <tr>
       <td>55 km/h (중간)</td>
       <td>0.5</td>
       <td>경로 50% + action 50%</td>
       <td>4.3 m/s²</td>
-      <td>7.0 m/s³</td>
+      <td>9.0 m/s³</td>
     </tr>
     <tr>
       <td>≥ 80 km/h</td>
@@ -915,7 +915,7 @@ V_LIMIT_LOW = 30.0 * CV.KPH_TO_MS      <span class="c"># 8.33 m/s</span>
 V_LIMIT_HIGH = 80.0 * CV.KPH_TO_MS     <span class="c"># 22.22 m/s</span>
 HIGH_SPEED_LIMIT_SCALE = <span class="o">1.20</span>
 LOW_SPEED_MAX_LAT_ACCEL = <span class="o">5.0</span>          <span class="c"># m/s²</span>
-LOW_SPEED_MAX_LAT_JERK = <span class="o">8.0</span>           <span class="c"># m/s³</span>
+LOW_SPEED_MAX_LAT_JERK = <span class="o">12.0</span>           <span class="c"># m/s³</span>
 MAX_LATERAL_ACCEL_NO_ROLL = <span class="o">3.0</span>        <span class="c"># 고속 평탄은 ×1.20 → 3.6</span>
 MAX_LATERAL_JERK = <span class="o">5.0</span>                 <span class="c"># 고속 평탄은 ×1.20 → 6.0</span>
 MAX_CURVATURE = <span class="o">0.2</span>                    <span class="c"># 고속 캡</span>
@@ -956,7 +956,7 @@ LOW_SPEED_MAX_CURVATURE = <span class="o">0.35</span>         <span class="c"># 
     <div class="arrow">↓<span>latActive 일 때만 blend</span></div>
     <div class="node decision">
       <div class="t">가까운 코너인가?</div>
-      <div class="d">|k_near| ≥ 0.02 (~4 m가 이미 꺾임)<br>좌우 진동 아님 · action이 경로와 반대 아님</div>
+      <div class="d">|k_near| ≥ 0.08 (~4 m가 이미 꺾임)<br>좌우 진동 아님 · action이 경로와 반대 아님</div>
     </div>
   </div>
   <div class="split">
@@ -1004,6 +1004,7 @@ if CC.latActive:
 else:
     self.path_steer.reset()
     new_desired_curvature = action_curvature
+new_desired_curvature = self.nav_turn_assist.<span class="a">apply</span>(...)  <span class="c"># clip 전</span>
 self.desired_curvature, curvature_limited = <span class="o">clip_curvature</span>(...)
 </pre>
 
@@ -1017,7 +1018,7 @@ PATH_OSCILLATION_FLIPS = <span class="o">2</span>        <span class="c"># 좌�
 PATH_ONE_SIDED_Y = <span class="o">2.0</span>           <span class="c"># m, 같은 쪽 큰 코너는 흔들림 아님</span>
 PATH_CURV_X_MIN = <span class="o">4.0</span>            <span class="c"># m, near look</span>
 PATH_CURV_X_MAX = <span class="o">16.0</span>           <span class="c"># m</span>
-PATH_NEAR_TURN_MIN = <span class="o">0.02</span>        <span class="c"># 1/50 m, 이하면 가까운 길은 직선</span>
+PATH_NEAR_TURN_MIN = <span class="o">0.08</span>        <span class="c"># ~0.65 m at 4 m. 이하면 가까운 길은 직선</span>
 PATH_ACTION_OPPOSE = <span class="o">0.015</span>       <span class="c"># 모델이 반대면 action 유지</span>
 </pre>
 
@@ -1033,7 +1034,7 @@ PATH_ACTION_OPPOSE = <span class="o">0.015</span>       <span class="c"># 모델
   <p>저속 ~5 km/h. 4 m 경로는 거의 직선(<code>y≈0.1 m</code>)인데 15 m UI는 이미 크게 휨(<code>y≈6 m</code>).
   코너 시작은 아직 8~10 m 앞. 모델 action은 반대 방향(−0.09)인데
   PathSteerHelper가 +0.03으로 먼저 꺾음. 옆차가 있는 상태에서 먼 UI 코너를 자른 것.</p>
-  <p>지금은 가까운 경로의 |κ|가 0.02 미만이면 action을 유지하고,
+  <p>지금은 가까운 경로의 |κ|가 0.08 미만이면 action을 유지하고,
   action과 경로 부호가 반대면 덮어쓰지 않습니다.
   이미 코너 안에 들어오면 (원 경로처럼 4 m도 꺾임) 예전처럼 경로 곡률로 90도를 돕니다.</p>
 </div>
@@ -1043,6 +1044,7 @@ PATH_ACTION_OPPOSE = <span class="o">0.015</span>       <span class="c"># 모델
 <div class="files">
   <span class="file">openpilot/selfdrive/modeld/modeld.py</span>
   <span class="file">openpilot/selfdrive/controls/controlsd.py</span>
+  <span class="file">openpilot/selfdrive/nav_assist/controlsd_hook.py</span>
   <span class="file">openpilot/selfdrive/controls/lib/drive_helpers.py</span>
   <span class="file">openpilot/selfdrive/controls/tests/test_drive_helpers.py</span>
   <span class="file">openpilot/selfdrive/controls/lib/latcontrol_torque.py</span>
@@ -1117,13 +1119,13 @@ desired_curvature = model_output['action'][0,0] / (max(<span class="o">1.0</span
     <tr>
       <td>횡저크 상한</td>
       <td>5.0 m/s³</td>
-      <td>7.0 m/s³</td>
+      <td>9.0 m/s³</td>
     </tr>
   </tbody>
 </table>
 <ol>
   <li>가까운 UI 경로를 일부 따라감. 30 km/h에서 가까운 코너이면 100%, 80 km/h에서 0%, 사이는 선형.</li>
-  <li>상한이 예전 3.0 / 5.0보다 큼. 30에 가까울수록 5.0 / 8.0, 80에 가까울수록 3.6 / 6.0.</li>
+  <li>상한이 예전 3.0 / 5.0보다 큼. 30에 가까울수록 5.0 / 12.0, 80에 가까울수록 3.6 / 6.0.</li>
 </ol>
 <p>
   80 km/h 이상은 경로 혼합이 0이라, 달라진 것은 상한 +20%뿐입니다.
@@ -1164,7 +1166,7 @@ desired_curvature = model_output['action'][0,0] / (max(<span class="o">1.0</span
   <ol>
     <li>실험 모드는 이번 현상과 관계없습니다.</li>
     <li>휠이 90도까지 안 돈 이유는 <code>clip_curvature</code> max 계수 (횡가속도 3.0, 횡저크 5.0, 곡률 0.2)와, action이 작은 90도 경로를 따라가지 않던 점.</li>
-    <li>적용 후: 30 km/h 이하 5.0 / 8.0 / 곡률 0.35. <strong>가까운 경로가 꺾일 때만</strong> UI 경로 조향. 먼 15 m UI·반대 action은 유지. 80 km/h 이상 +20% (3.6 / 6.0). 사이는 선형.</li>
+    <li>적용 후: 30 km/h 이하 5.0 / 12.0 / 곡률 0.35. <strong>가까운 경로가 꺾일 때만</strong> UI 경로 조향. 먼 15 m UI·반대 action은 유지. 80 km/h 이상 +20% (3.6 / 6.0). 사이는 선형.</li>
     <li>action은 즉시 조작 명령, UI 경로와 다름. 서행 90도는 가까운 코너의 경로 곡률로 연다.</li>
     <li>고속 5도 순간 급변경은 없음. 저크·토크 레이트가 남음. 상한만 넓힘.</li>
   </ol>

@@ -377,7 +377,7 @@
     <h3><span class="badge b-no">아니오</span> 제한속도 (표지/지도)</h3>
     <p>
       이번 로그에는 지도/내비 기반 제한속도 메시지
-      (<code>liveMapData</code>, <code>navInstruction.speedLimit</code>)가
+      (<code>liveMapDataDEPRECATED</code>, <code>navInstruction.speedLimit</code>)가
       <strong>한 건도 없었습니다.</strong>
       크루즈 설정 속도 <code>vCruise</code>는 전 구간 <strong>105 km/h로 고정</strong>되어 있었고,
       이는 “표지판을 읽은 값”이 아니라 운전자(또는 시스템)가 잡은 크루즈 목표 속도입니다.
@@ -731,7 +731,7 @@ else:
       <td>예</td>
     </tr>
     <tr>
-      <td><code>liveMapData</code> / <code>navInstruction</code></td>
+      <td><code>liveMapDataDEPRECATED</code> / <code>navInstruction</code></td>
       <td>지도·내비 제한속도 (있을 때만)</td>
       <td>이번 주행: <strong>0건</strong></td>
     </tr>
@@ -928,7 +928,7 @@ else:
       <td><span class="badge b-no">0건</span> 메시지 없음 → 내비 제한속도 없음</td>
     </tr>
     <tr>
-      <td><code>liveMapData</code> / DEPRECATED</td>
+      <td><code>liveMapDataDEPRECATED</code></td>
       <td><span class="badge b-no">0건</span> 메시지 없음 → 지도 제한속도 없음</td>
     </tr>
     <tr>
@@ -1045,7 +1045,7 @@ else:
     <text x="180" y="60" text-anchor="middle" font-size="13" fill="#1a2332" font-family="sans-serif">가능한 제한속도 출처</text>
 
     <rect x="60" y="110" width="200" height="50" fill="#fef2f2" stroke="#b91c1c" stroke-width="2"/>
-    <text x="160" y="140" text-anchor="middle" font-size="13" fill="#1a2332" font-family="sans-serif">liveMapData</text>
+    <text x="160" y="140" text-anchor="middle" font-size="13" fill="#1a2332" font-family="sans-serif">liveMapDataDEPRECATED</text>
 
     <rect x="300" y="110" width="200" height="50" fill="#fef2f2" stroke="#b91c1c" stroke-width="2"/>
     <text x="400" y="140" text-anchor="middle" font-size="13" fill="#1a2332" font-family="sans-serif">navInstruction</text>
@@ -1087,7 +1087,7 @@ else:
     <tr>
       <td>지도 제한속도를 읽었나?</td>
       <td><span class="badge b-no">아니오</span></td>
-      <td><code>liveMapData</code> 메시지 0</td>
+      <td><code>liveMapDataDEPRECATED</code> 메시지 0</td>
     </tr>
     <tr>
       <td>내비 제한속도를 받았나?</td>
@@ -1144,7 +1144,7 @@ else:
     <tr>
       <td>내비 제한속도</td>
       <td><code>NavInstruction.speedLimit</code> (m/s),
-        현재 Event union에서는 <code>navInstructionDEPRECATED</code></td>
+        현재 Event union에서는 <code>navInstruction</code> (@82)</td>
     </tr>
     <tr>
       <td>qlog decimation 표</td>
@@ -1192,8 +1192,8 @@ else:
 <h3>10.4 which_seen에 없었던 것 (0000022b qlog)</h3>
 <ul>
   <li><code>modelV2</code> — 예상대로 qlog 미포함</li>
-  <li><code>liveMapData</code> / <code>liveMapDataDEPRECATED</code></li>
-  <li><code>navInstruction</code> / <code>navInstructionDEPRECATED</code></li>
+  <li><code>liveMapDataDEPRECATED</code></li>
+  <li><code>navInstruction</code></li>
   <li>구형 <code>trafficEvents</code></li>
 </ul>
 <p>
