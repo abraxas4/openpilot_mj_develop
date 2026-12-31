@@ -39,18 +39,18 @@ KAKAO_GUIDE_TYPE_MAP: dict[int, tuple[str, str]] = {
   15: ('notification', 'straight'),  # 지하 차도 진입
   16: ('notification', 'straight'),  # 고가 도로 옆길
   17: ('notification', 'straight'),  # 지하 차도 옆길
-  # Clock directions → continue/straight (not lane-intent).
-  18: ('continue', 'straight'),      # 오른쪽 1시 …
-  19: ('continue', 'straight'),
-  20: ('continue', 'straight'),
-  21: ('continue', 'straight'),
-  22: ('continue', 'straight'),
-  23: ('continue', 'straight'),      # 6시
-  24: ('continue', 'straight'),
-  25: ('continue', 'straight'),
-  26: ('continue', 'straight'),
-  27: ('continue', 'straight'),
-  28: ('continue', 'straight'),
+  # Clock directions → turn with side (12시 = straight).
+  18: ('turn', 'slight right'),      # 오른쪽 1시
+  19: ('turn', 'right'),             # 오른쪽 2시
+  20: ('turn', 'right'),             # 오른쪽 3시
+  21: ('turn', 'sharp right'),       # 오른쪽 4시
+  22: ('turn', 'sharp right'),       # 오른쪽 5시
+  23: ('turn', 'uturn'),             # 6시
+  24: ('turn', 'sharp left'),        # 왼쪽 7시
+  25: ('turn', 'sharp left'),        # 왼쪽 8시
+  26: ('turn', 'left'),              # 왼쪽 9시
+  27: ('turn', 'left'),              # 왼쪽 10시
+  28: ('turn', 'slight left'),       # 왼쪽 11시
   29: ('continue', 'straight'),      # 12시 방향
   # Rotary (로터리)
   30: ('roundabout', 'slight right'),

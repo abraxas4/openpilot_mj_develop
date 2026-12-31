@@ -330,12 +330,25 @@ class TestLookaheadAndBlink:
     ).state()
     assert st.maneuver_id == 'fork-xyz'
 
+  def test_all_maneuvers_keep_first_inactive(self):
+    mans = [
+      _Man('continue', 'slight right', 400.0),
+      _Man('fork', 'slight left', 900.0),
+    ]
+    st = _advisor(
+      instruction=_Instr(mtype='continue', modifier='slight right', distance=400.0, all_maneuvers=mans),
+      hint_ctx=_HintCtx(is_motorway=True),
+    ).state()
+    assert st.direction == 0
+    assert st.stage == HintStage.none
+    assert st.text == ''
+
   def test_blink_resets_on_id_change(self):
-    pytest = __import__('pytest')
     pytest.importorskip('raylib_nb')
     import raylib_nb as rl
+    from types import SimpleNamespace
     from unittest.mock import patch
-    from openpilot.selfdrive.ui.onroad.nav_lane_change_arrow import NavLaneChangeArrow
+    from openpilot.selfdrive.ui.onroad import nav_lane_change_arrow as mod
 
     class _Fixed:
       def __init__(self):
@@ -345,16 +358,31 @@ class TestLookaheadAndBlink:
         return self.st
 
     hint = _Fixed()
-    arrow = NavLaneChangeArrow(hint=hint)
+    now = [10.0]
+    arrow = mod.NavLaneChangeArrow(hint=hint)
     rect = rl.Rectangle(0, 0, 800, 480)
-    times = iter([10.0, 10.1, 20.0, 20.1])
-    with patch('openpilot.selfdrive.ui.onroad.nav_lane_change_arrow.time.monotonic', side_effect=lambda: next(times, 30.0)):
-      arrow._blink_t0 = 0.0
+    with patch.object(mod, 'time', SimpleNamespace(monotonic=lambda: now[0])), \
+         patch.object(mod.NavLaneChangeArrow, '_draw_overlay'), \
+         patch.object(mod.NavLaneChangeArrow, '_draw_chevron'), \
+         patch.object(mod.NavLaneChangeArrow, '_draw_distance'), \
+         patch.object(mod.NavLaneChangeArrow, '_draw_text_banner'):
+      arrow._render(rect)
+      assert arrow._blink_t0 == 10.0
+      now[0] = 15.0
       arrow._render(rect)
       assert arrow._blink_t0 == 10.0
       hint.st = LaneChangeHintState(1, HintStage.large, "", 180.0, "id-b")
+      now[0] = 20.0
       arrow._render(rect)
       assert arrow._blink_t0 == 20.0
+      hint.st = LaneChangeHintState(1, HintStage.small, "", 180.0, "id-b")
+      now[0] = 25.0
+      arrow._render(rect)
+      assert arrow._blink_key is None
+      hint.st = LaneChangeHintState(1, HintStage.large, "", 160.0, "id-b")
+      now[0] = 30.0
+      arrow._render(rect)
+      assert arrow._blink_t0 == 30.0
 
 
 class TestControlsHasNoNav:

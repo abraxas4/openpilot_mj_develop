@@ -36,8 +36,8 @@ _EXPECTED = {
   10: 'STOP',  # on ramp, side unknown
   11: 'TARGET', 12: 'TARGET',
   14: 'PASS', 15: 'PASS', 16: 'PASS', 17: 'PASS',
-  18: 'PASS', 19: 'PASS', 20: 'PASS', 21: 'PASS', 22: 'PASS', 23: 'PASS',
-  24: 'PASS', 25: 'PASS', 26: 'PASS', 27: 'PASS', 28: 'PASS', 29: 'PASS',
+  18: 'STOP', 19: 'STOP', 20: 'STOP', 21: 'STOP', 22: 'STOP', 23: 'STOP',
+  24: 'STOP', 25: 'STOP', 26: 'STOP', 27: 'STOP', 28: 'STOP', 29: 'PASS',
   30: 'STOP', 31: 'STOP', 32: 'STOP', 33: 'STOP', 34: 'STOP', 35: 'STOP',
   36: 'STOP', 37: 'STOP', 38: 'STOP', 39: 'STOP', 40: 'STOP', 41: 'STOP',
   42: 'STOP',
@@ -48,7 +48,7 @@ _EXPECTED = {
   61: 'PASS', 62: 'PASS',
   70: 'STOP', 71: 'STOP', 72: 'STOP', 73: 'STOP', 74: 'STOP', 75: 'STOP',
   76: 'STOP', 77: 'STOP', 78: 'STOP', 79: 'STOP', 80: 'STOP', 81: 'STOP',
-  82: 'PASS', 83: 'PASS',
+  82: 'STOP', 83: 'STOP',
   84: 'PASS', 85: 'PASS',
   86: 'PASS',  # merge/straight
   100: 'PASS',
@@ -114,3 +114,38 @@ class TestSelectIndex:
   def test_helpers_still_exported(self):
     assert is_lane_change_maneuver('off ramp')
     assert maneuver_direction('fork', 'left') == -1
+
+  @pytest.mark.parametrize('mtype,modifier', [
+    ('continue', 'slight right'),
+    ('continue', 'slight left'),
+    ('continue', 'right'),
+    ('new name', 'slight left'),
+    ('notification', 'left'),
+    ('use lane', 'right'),
+  ])
+  def test_sided_non_lane_guide_stops(self, mtype, modifier):
+    assert select_lane_hint_index([_m(mtype, modifier), _m('fork', 'left', 300)]) is None
+
+  @pytest.mark.parametrize('mtype,modifier', [
+    ('continue', 'straight'),
+    ('continue', ''),
+    ('new name', ''),
+    ('notification', 'straight'),
+    ('depart', ''),
+    ('', ''),
+  ])
+  def test_unsided_non_lane_guide_passes(self, mtype, modifier):
+    assert select_lane_hint_index([_m(mtype, modifier), _m('fork', 'right', 300)]) == 1
+
+  def test_keep_right_then_left_fork(self):
+    assert select_lane_hint_index([
+      _m('continue', 'slight right', 400),
+      _m('fork', 'slight left', 900),
+    ]) is None
+    assert select_lane_hint_index([_m('fork', 'slight left', 490)]) == 0
+
+  def test_target_before_sided_guide_still_selected(self):
+    assert select_lane_hint_index([
+      _m('fork', 'right', 300),
+      _m('continue', 'slight left', 700),
+    ]) == 0

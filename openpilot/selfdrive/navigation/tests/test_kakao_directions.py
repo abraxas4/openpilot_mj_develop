@@ -13,7 +13,8 @@ from openpilot.selfdrive.navigation.lane_hint_geometry import (
   AutoIntersectionDistanceProvider, KakaoIntersectionDistanceProvider, kakao_motorway_segment,
 )
 from openpilot.selfdrive.navigation.routing import FallbackRoutingProvider, select_routing_provider
-from openpilot.selfdrive.ui.onroad.lane_change_hint import HintStage, NavLaneAdvisor, is_lane_change_maneuver
+from openpilot.selfdrive.navigation.lane_hint_target import is_lane_change_maneuver
+from openpilot.selfdrive.ui.onroad.lane_change_hint import HintStage, NavLaneAdvisor
 
 
 def _guide(name, x, y, distance, duration, gtype, guidance, road_index):
@@ -94,6 +95,25 @@ class TestTypeMapping:
     assert map_kakao_guide_type(7, '왼쪽에 고속도로 출구') == ('off ramp', 'left')
     assert map_kakao_guide_type(45, '왼쪽에 도시고속도로 입구') == ('on ramp', 'left')
     assert map_kakao_guide_type(10, '고속도로 입구') == ('on ramp', '')
+
+  @pytest.mark.parametrize('guide_type,expected', [
+    (18, ('turn', 'slight right')),
+    (19, ('turn', 'right')),
+    (20, ('turn', 'right')),
+    (21, ('turn', 'sharp right')),
+    (22, ('turn', 'sharp right')),
+    (23, ('turn', 'uturn')),
+    (24, ('turn', 'sharp left')),
+    (25, ('turn', 'sharp left')),
+    (26, ('turn', 'left')),
+    (27, ('turn', 'left')),
+    (28, ('turn', 'slight left')),
+  ])
+  def test_clock_directions_map_to_turn(self, guide_type, expected):
+    assert map_kakao_guide_type(guide_type) == expected
+    assert map_kakao_guide_type(29) == ('continue', 'straight')
+    assert map_kakao_guide_type(82) == ('continue', 'slight left')
+    assert map_kakao_guide_type(83) == ('continue', 'slight right')
 
   def test_side_uses_last_occurrence(self):
     assert map_kakao_guide_type(7, '왼쪽 차로 유지 후 오른쪽에 고속도로 출구') == ('off ramp', 'right')

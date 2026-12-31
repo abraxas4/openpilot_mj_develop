@@ -4,7 +4,7 @@ LaneChangeHint returns (direction, stage) plus optional text / remaining distanc
 NavLaneAdvisor implements it from navInstruction + navLaneHintContext + Params.
 
 Lookahead: NavInstruction.allManeuvers is scanned with select_lane_hint_index
-so pass-through continue/notification steps do not hide a later fork/ramp.
+so pass-through steps that name no side do not hide a later fork/ramp.
 Older navd (empty allManeuvers) falls back to the current banner fields.
 
 Start-position rules (fork/merge/ramp only; same for left and right):
@@ -30,7 +30,7 @@ from dataclasses import dataclass
 from enum import Enum
 
 from openpilot.selfdrive.navigation.lane_hint_target import (
-  is_lane_change_maneuver, maneuver_direction, select_lane_hint_index,
+  maneuver_direction, select_lane_hint_index,
 )
 
 # Tunable constants (meters). Keep at top of this file for log-based retuning.

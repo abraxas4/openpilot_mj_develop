@@ -369,9 +369,6 @@ class TestNavdLaneHintE2E:
   def test_blinker_state_survives_passthrough_steps(self):
     steps = kakao_response_to_steps(guides_on_line(REVIEWED_ROUTE_SHAPE))
     car = _Car()
-    seen_hide = {'v': False}
-    seen_small_only = {'v': False}
-    ids = set()
 
     def blinker_fn(progress, car_state, engine):
       # Exit is the type-44 step. Use remaining route progress roughly via engine.
@@ -388,7 +385,6 @@ class TestNavdLaneHintE2E:
     records, store, advisor = drive(steps, car=car, blinker_fn=blinker_fn)
     entry = _entry_progress(REVIEWED_ROUTE_SHAPE)
     exit_at = entry + 2840 + 570 + 520 + 5300 + 360 + 130
-    window = [r for r in records if r[1] is not None and 0.0 < (exit_at - r[0]) < 900.0]
     # During blinker-on window the advisor returns inactive (direction 0).
     hidden = [r for r in records if 780.0 <= (exit_at - r[0]) <= 820.0]
     assert hidden and all(r[3] == 0 for r in hidden)
@@ -436,6 +432,95 @@ class TestNavdLaneHintE2E:
     ]
     records, store, _ = drive(steps, dest={'latitude': 0.0, 'longitude': 1600 / _M_PER_DEG})
     text = [r for r in records if r[1] is not None and 300.0 < r[1] <= 1000.0]
+    assert text and all(r[4] == TEXT_RIGHT for r in text)
+    assert all(not r[6] for r in records)
+
+  def test_keep_guide_stops_lookahead_motorway(self):
+    spec = [
+      {'type': 100, 'dist': 0, 'guidance': '출발지'},
+      {'type': 45, 'dist': 200, 'guidance': '도시고속도로 입구'},
+      {'type': 29, 'dist': 1500, 'guidance': '12시 방향'},
+      {'type': 83, 'dist': 400, 'guidance': '오른쪽 직진'},
+      {'type': 5, 'dist': 500, 'guidance': '왼쪽 방향'},
+      {'type': 101, 'dist': 80, 'guidance': '목적지'},
+    ]
+    keep_at = 2100.0
+    records, store, _ = drive(kakao_response_to_steps(guides_on_line(spec)))
+    before = [r for r in records if r[0] <= keep_at + 10.0]
+    assert all(r[2] == HintStage.none and not r[4] and r[3] == 0 and r[5] == '' for r in before)
+    hinted = _hinted(records)
+    assert hinted, 'expected a hint after the keep guide'
+    first = hinted[0]
+    assert first[0] > keep_at, f'first hint progress {first[0]}'
+    assert first[3] == -1, f'direction {first[3]}'
+    assert first[1] is not None and first[1] <= 500.0, f'd={first[1]}'
+    assert first[2] == HintStage.large, f'stage {first[2]}'
+    assert first[6], 'expected motorway context'
+    assert all(r[4] == '' for r in records)
+    assert store.get('NavLaneHintManual') in (None, [])
+
+  def test_keep_guide_stops_lookahead_surface(self):
+    spec = [
+      {'type': 100, 'dist': 0, 'guidance': '출발지'},
+      {'type': 2, 'dist': 200, 'guidance': '우회전'},
+      {'type': 82, 'dist': 300, 'guidance': '왼쪽 직진'},
+      {'type': 6, 'dist': 700, 'guidance': '오른쪽 방향'},
+      {'type': 101, 'dist': 80, 'guidance': '목적지'},
+    ]
+    keep_at = 500.0
+    records, store, _ = drive(kakao_response_to_steps(guides_on_line(spec)))
+    before = [r for r in records if r[0] <= keep_at + 10.0]
+    assert all(r[2] == HintStage.none and not r[4] and r[3] == 0 for r in before)
+    after = [r for r in records if r[0] > keep_at + 10.0 and r[1] is not None]
+    text = [r for r in after if 300.0 < r[1] <= 700.0]
+    assert text and all(r[4] == TEXT_RIGHT and r[2] == HintStage.none for r in text)
+    visible = [r for r in after if r[1] <= 300.0 and r[2] != HintStage.none]
+    assert visible and all(r[2] == HintStage.large for r in visible)
+    assert len(load_manual(_Params(store))) == 1
+
+  def test_clock_direction_stops_lookahead(self):
+    spec = [
+      {'type': 100, 'dist': 0, 'guidance': '출발지'},
+      {'type': 29, 'dist': 300, 'guidance': '12시 방향'},
+      {'type': 19, 'dist': 400, 'guidance': '오른쪽 2시 방향'},
+      {'type': 6, 'dist': 500, 'guidance': '오른쪽 방향'},
+      {'type': 101, 'dist': 80, 'guidance': '목적지'},
+    ]
+    clock_at = 700.0
+    records, store, _ = drive(kakao_response_to_steps(guides_on_line(spec)))
+    before = [r for r in records if r[0] <= clock_at + 10.0]
+    assert all(r[2] == HintStage.none and not r[4] and r[3] == 0 for r in before)
+    after = [r for r in records if r[0] > clock_at + 10.0 and r[1] is not None]
+    text = [r for r in after if 300.0 < r[1] <= 500.0]
+    assert text and all(r[4] == TEXT_RIGHT and r[2] == HintStage.none for r in text)
+    visible = [r for r in after if r[1] <= 300.0 and r[2] != HintStage.none]
+    assert visible and all(r[2] == HintStage.large for r in visible)
+    assert len(load_manual(_Params(store))) == 1
+
+  def test_mapbox_keep_stops_lookahead(self):
+    def step(coords, distance, mtype, modifier):
+      return {
+        'geometry': {'coordinates': coords},
+        'distance': distance,
+        'duration': 10,
+        'bannerInstructions': [{
+          'distanceAlongGeometry': distance,
+          'primary': {'text': mtype, 'type': mtype, 'modifier': modifier},
+        }],
+        'maneuver': {'type': mtype, 'modifier': modifier},
+        '_provider': {'name': 'mapbox'},
+      }
+
+    steps = [
+      step([[0.0, 0.0], [400 / _M_PER_DEG, 0.0]], 400.0, 'continue', 'straight'),
+      step([[400 / _M_PER_DEG, 0.0], [800 / _M_PER_DEG, 0.0]], 400.0, 'continue', 'slight left'),
+      step([[800 / _M_PER_DEG, 0.0], [1600 / _M_PER_DEG, 0.0]], 800.0, 'fork', 'slight right'),
+    ]
+    records, _, _ = drive(steps, dest={'latitude': 0.0, 'longitude': 1600 / _M_PER_DEG})
+    before = [r for r in records if r[0] <= 800.0 + 10.0]
+    assert all(not r[4] for r in before)
+    after = [r for r in records if r[0] > 800.0 + 10.0 and r[1] is not None]
+    text = [r for r in after if 300.0 < r[1] <= 800.0]
     assert text and all(r[4] == TEXT_RIGHT for r in text)
     assert all(not r[6] for r in records)
 

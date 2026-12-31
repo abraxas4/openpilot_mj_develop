@@ -18,6 +18,8 @@ STOP_TYPES = {
   'turn', 'end of road', 'roundabout', 'rotary', 'roundabout turn',
   'exit roundabout', 'exit rotary', 'arrive',
 }
+# A non-lane guide passes only when it names no side.
+_UNSIDED = {'', 'straight'}
 
 
 def _norm(value) -> str:
@@ -44,6 +46,7 @@ def select_lane_hint_index(maneuvers) -> int | None:
   """Pick the upcoming lane-intent maneuver, looking past pass-through steps.
 
   maneuvers: ordered, first = current step (items with .type/.modifier/.distance).
+  A guide that names a side (keep/bear/clock turn) stops lookahead.
   No distance filter: a lane maneuver just passed stays selected so HINT_END_M
   and auto-record still run. Lookahead is not capped; the advisor already
   shows nothing beyond 1000 m.
@@ -51,9 +54,10 @@ def select_lane_hint_index(maneuvers) -> int | None:
   for i, m in enumerate(maneuvers):
     t, mod = _norm(getattr(m, 'type', '')), _norm(getattr(m, 'modifier', ''))
     if maneuver_direction(t, mod) != 0:
-      return i                                  # TARGET
-    if t in STOP_TYPES or mod == 'uturn':
-      return None                               # STOP
+      return i                      # TARGET: lane maneuver with a side
+    if t in STOP_TYPES or mod not in _UNSIDED:
+      return None                   # STOP: turn-like, or a guide naming a side
     if is_lane_change_maneuver(t) and mod != 'straight':
-      return None                               # lane maneuver, side unknown -> STOP
-  return None                                   # everything else: PASS
+      return None                   # STOP: lane maneuver, side unknown
+    # PASS: unsided continue/notification/new name/depart, straight merge
+  return None
