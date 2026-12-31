@@ -3,7 +3,8 @@
 Prefers Kakao Local API (keyword, then address) when a REST key is available
 (KAKAO_REST_API_KEY env, else KakaoRestApiKey param). Falls back to Mapbox
 Geocoding v5 (MAPBOX_TOKEN env, else MapboxToken param) so existing setups
-keep working. Routing stays on Mapbox via navd.
+keep working. Routing (navd) prefers Kakao Mobility Directions with Mapbox
+Directions as fallback.
 """
 from __future__ import annotations
 

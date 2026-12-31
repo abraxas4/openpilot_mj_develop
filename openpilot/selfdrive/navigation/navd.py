@@ -1,25 +1,23 @@
 #!/usr/bin/env python3
-import os
-
 import numpy as np
-import requests
 
 import openpilot.cereal.messaging as messaging
-from openpilot.common.api import API_HOST, Api
 from openpilot.common.params import Params
 from openpilot.common.realtime import Ratekeeper
 from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.navigation.helpers import latest_gps_source
 from openpilot.selfdrive.navigation.lane_hint_geometry import (
-  MapboxIntersectionDistanceProvider, apply_lane_hint_route_info,
+  AutoIntersectionDistanceProvider, apply_lane_hint_route_info,
 )
 from openpilot.selfdrive.navigation.route import along_path, local_meters
+from openpilot.selfdrive.navigation.routing import select_routing_provider
 
 REROUTE_DISTANCE = 25
 MANEUVER_TRANSITION_THRESHOLD = 10
 REROUTE_COUNTER_MIN = 3
 ROUTE_RESEND_PERIOD = 10  # updates (seconds); a restarted mapsd gets the route within this
-RECOMPUTE_HOLD = 10  # updates (seconds) between route requests
+# Also the directions request rate limit: at most one fetch per RECOMPUTE_HOLD seconds.
+RECOMPUTE_HOLD = 10
 
 
 def set_banner(instruction, banners, distance_to_maneuver):
@@ -37,7 +35,7 @@ def set_banner(instruction, banners, distance_to_maneuver):
 
 
 class RouteEngine:
-  def __init__(self, sm, pm, params=None):
+  def __init__(self, sm, pm, params=None, routing=None):
     self.sm = sm
     self.pm = pm
     self.params = params if params is not None else Params()
@@ -53,29 +51,9 @@ class RouteEngine:
     self.recompute_hold = 0
     self.reroute_counter = 0
 
-    # Lazy comma API client for the proxy directions path when no Mapbox token is set.
-    self.api = None
-    # Provider-agnostic last-intersection distance (Mapbox impl is intentionally minimal).
-    self._lane_hint_provider = MapboxIntersectionDistanceProvider()
-
-  def _mapbox_token(self) -> str | None:
-    """Directions token: MAPBOX_TOKEN env wins, else persistent MapboxToken param."""
-    env = os.environ.get("MAPBOX_TOKEN")
-    if env is not None and env.strip():
-      return env.strip()
-    param = self.params.get("MapboxToken")
-    if isinstance(param, str) and param.strip():
-      return param.strip()
-    return None
-
-  def _directions_endpoint(self) -> tuple[str, str]:
-    """Return (host_prefix, access_token) for Mapbox directions."""
-    token = self._mapbox_token()
-    if token is not None:
-      return "https://api.mapbox.com", token
-    if self.api is None:
-      self.api = Api(self.params.get("DongleId"))
-    return API_HOST.rstrip('/') + '/v1/nav', self.api.get_token()
+    # Kakao first, Mapbox/comma proxy fallback. Intersection provider auto-dispatches by step tag.
+    self.routing = routing if routing is not None else select_routing_provider(self.params)
+    self._lane_hint_provider = AutoIntersectionDistanceProvider()
 
   def update(self):
     self.sm.update(0)
@@ -124,40 +102,25 @@ class RouteEngine:
     if lang is not None:
       lang = lang.replace('main_', '')
 
-    host, token = self._directions_endpoint()
-
-    params = {
-      'access_token': token,
-      'geometries': 'geojson',
-      'overview': 'full',
-      'steps': 'true',
-      'banner_instructions': 'true',
-      'alternatives': 'false',
-      'language': lang,
-    }
-    if self.last_bearing is not None:
-      params['bearings'] = f"{(self.last_bearing + 360) % 360:.0f},90;"
-
-    coords_str = ';'.join(f'{lon},{lat}' for lon, lat in (self.last_position, destination))
-    url = host + '/directions/v5/mapbox/driving-traffic/' + coords_str
-    try:
-      resp = requests.get(url, params=params, timeout=10)
-      if resp.status_code != 200:
-        cloudlog.event("API request failed", status_code=resp.status_code, text=resp.text, error=True)
-      resp.raise_for_status()
-
-      r = resp.json()
-      if len(r['routes']):
-        self.route = r['routes'][0]['legs'][0]['steps']
-        self.route_geometry = [np.array(step['geometry']['coordinates'], dtype=np.float64).reshape((-1, 2)) for step in self.route]
-        self.step_idx = 0
-      else:
-        cloudlog.warning("Got empty route response")
-        self.clear_route()
-
-    except requests.exceptions.RequestException:
-      cloudlog.exception("failed to get route")
+    steps = self.routing.fetch(
+      self.last_position,
+      destination,
+      bearing_deg=self.last_bearing,
+      language=lang,
+    )
+    if not steps:
+      cloudlog.warning("Got empty route response")
       self.clear_route()
+      return
+
+    self.route = steps
+    self.route_geometry = [
+      np.array(step['geometry']['coordinates'], dtype=np.float64).reshape((-1, 2))
+      for step in self.route
+    ]
+    self.step_idx = 0
+    provider = getattr(self.routing, 'last_provider_name', None) or getattr(self.routing, 'name', '?')
+    cloudlog.warning(f"Route ready via {provider}: {len(self.route)} steps")
 
   def send_instruction(self):
     msg = messaging.new_message('navInstruction', valid=True)
@@ -177,12 +140,12 @@ class RouteEngine:
 
     # Banner instructions are for the following maneuver step, don't use empty last step
     banner_step = step
-    if not len(banner_step['bannerInstructions']) and self.step_idx == len(self.route) - 1:
+    if not len(banner_step.get('bannerInstructions') or []) and self.step_idx == len(self.route) - 1:
       banner_step = self.route[max(self.step_idx - 1, 0)]
 
     # Current instruction
     msg.navInstruction.maneuverDistance = distance_to_maneuver_along_geometry
-    set_banner(msg.navInstruction, banner_step['bannerInstructions'], distance_to_maneuver_along_geometry)
+    set_banner(msg.navInstruction, banner_step.get('bannerInstructions') or [], distance_to_maneuver_along_geometry)
 
     # Total remaining distance and time: the rest of this step, then every step after it
     remaining = 1.0 - along_geometry / max(step['distance'], 1)
@@ -192,7 +155,7 @@ class RouteEngine:
 
     self.pm.send('navInstruction', msg)
 
-    # Lane-hint context for UI (one call into the provider-agnostic helper).
+    # Lane-hint context for UI (dispatches Kakao vs Mapbox by step._provider).
     info = self._lane_hint_provider.route_info({
       'step': step,
       'geometry': self.route_geometry[self.step_idx],
