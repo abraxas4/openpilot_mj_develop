@@ -43,7 +43,7 @@ class TestNavdRouting(unittest.TestCase):
     self.engine.last_position, self.engine.last_bearing = (0, 0), 90
     get = self.load_route()
     self.assertIn('mapbox', get.call_args.args[0])
-    self.assertEqual(self.engine.routing.last_provider_name, 'mapbox')
+    self.assertEqual(self.engine.ext.routing.last_provider_name, 'mapbox')
 
   def last_message(self, service):
     return next(call.args[1] for call in reversed(self.pm.send.call_args_list) if call.args[0] == service)

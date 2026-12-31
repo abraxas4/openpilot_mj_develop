@@ -41,6 +41,9 @@ class NavdExtension:
     self._last_fix_key = None
     self._dr_state = 'off'
 
+  def geometry(self, steps):
+    return [np.array(step['geometry']['coordinates'], dtype=np.float64).reshape((-1, 2)) for step in steps]
+
   def fetch_route(self, position, destination, bearing, lang):
     """None: no Kakao key and no Mapbox token, caller uses official routing.
     []: our provider ran and returned nothing. Otherwise the step list."""

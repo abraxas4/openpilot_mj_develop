@@ -15,7 +15,7 @@ import pytest
 from openpilot.selfdrive.nav_assist.routing.kakao import kakao_response_to_steps
 from openpilot.selfdrive.nav_assist.hint.manual import load_manual
 from openpilot.selfdrive.nav_assist.common.maneuver import maneuver_kind, select_lane_hint_index
-from openpilot.selfdrive.navigation.navd import RouteEngine
+from openpilot.selfdrive.nav_assist.tests.navd_engine import make_engine
 from openpilot.selfdrive.navigation.route import cumulative_distance
 from openpilot.selfdrive.nav_assist.hint.advisor import HintStage, NavLaneAdvisor
 
@@ -193,7 +193,7 @@ def drive(steps, *, store=None, advisor=None, car=None, blinker_fn=None, dest=No
   params = _Params(store)
   pm = MagicMock()
   sm_nav = MagicMock()
-  engine = RouteEngine(sm_nav, pm, params=params, routing=_StaticRouting(steps))
+  engine = make_engine(sm_nav, pm, params=params, routing=_StaticRouting(steps))
   path = None
   engine.last_position = (steps[0]['geometry']['coordinates'][0][0], steps[0]['geometry']['coordinates'][0][1])
   engine.last_bearing = 90.0

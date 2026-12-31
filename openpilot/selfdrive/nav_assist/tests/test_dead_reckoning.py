@@ -11,7 +11,8 @@ import pytest
 from openpilot.selfdrive.nav_assist.navd.dead_reckoning import (
   MAX_DISTANCE_M, RouteDeadReckoning, car_speed_sample,
 )
-from openpilot.selfdrive.navigation.navd import REROUTE_DISTANCE, RouteEngine
+from openpilot.selfdrive.nav_assist.tests.navd_engine import dead_reckon, make_engine
+from openpilot.selfdrive.navigation.navd import REROUTE_DISTANCE
 from openpilot.selfdrive.navigation.route import RouteTracker, cumulative_distance
 
 # 0.01 deg at the equator is about 1112 m with route.METERS_PER_DEGREE.
@@ -303,7 +304,7 @@ def _engine():
   sm = _SM()
   pm = MagicMock()
   params = _Params()
-  engine = RouteEngine(sm, pm, params=params, routing=_Routing(_steps()))
+  engine = make_engine(sm, pm, params=params, routing=_Routing(_steps()))
   engine.last_position = (0.0, 0.0)
   engine.last_bearing = 90.0
   engine.calculate_route((3 * _STEP_DEG, 0.0))
@@ -335,9 +336,9 @@ class TestRouteEngineDeadReckoning:
     man0 = list(_last(pm, 'navInstruction').navInstruction.allManeuvers)[0].distance
     assert _last(pm, 'navLaneHintContext').valid
     t = time.monotonic()
-    engine.dead_reckoning.on_speed(t, 20.0)
-    engine.dead_reckoning.on_speed(t + 1.0, 20.0)
-    pose = engine.dead_reckoning.estimate()
+    engine.ext.dead_reckoning.on_speed(t, 20.0)
+    engine.ext.dead_reckoning.on_speed(t + 1.0, 20.0)
+    pose = engine.ext.dead_reckoning.estimate()
     assert pose is not None
     engine.last_position = (pose[0], pose[1])
     engine.last_bearing = pose[2]
@@ -361,11 +362,11 @@ class TestRouteEngineDeadReckoning:
     start = _last(pm, 'navInstruction').navInstruction.maneuverDistance
     assert start > 1000.0
     t = time.monotonic()
-    engine.dead_reckoning.on_speed(t, 25.0)
+    engine.ext.dead_reckoning.on_speed(t, 25.0)
     seen_band = False
     for i in range(1, 30):
-      engine.dead_reckoning.on_speed(t + i, 25.0)
-      pose = engine.dead_reckoning.estimate()
+      engine.ext.dead_reckoning.on_speed(t + i, 25.0)
+      pose = engine.ext.dead_reckoning.estimate()
       if pose is None:
         break
       engine.last_position = (pose[0], pose[1])
@@ -384,11 +385,11 @@ class TestRouteEngineDeadReckoning:
     lon = _STEP_DEG * (1.0 - 5.0 / step0)
     _tick(engine, sm, lon=lon, fresh=True)
     assert engine.step_idx == 0
-    engine.dead_reckoning.on_fix(time.monotonic(), engine.last_position, 0)
+    engine.ext.dead_reckoning.on_fix(time.monotonic(), engine.last_position, 0)
     t = time.monotonic()
-    engine.dead_reckoning.on_speed(t, 20.0)
-    engine.dead_reckoning.on_speed(t + 1.0, 20.0)
-    pose = engine.dead_reckoning.estimate()
+    engine.ext.dead_reckoning.on_speed(t, 20.0)
+    engine.ext.dead_reckoning.on_speed(t + 1.0, 20.0)
+    pose = engine.ext.dead_reckoning.estimate()
     assert pose is not None
     engine.last_position = (pose[0], pose[1])
     engine.send_instruction()
@@ -397,7 +398,7 @@ class TestRouteEngineDeadReckoning:
   def test_no_route_request_during_stall(self):
     engine, sm, _pm = _engine()
     _tick(engine, sm, lon=0.0, fresh=True)
-    with patch.object(engine.routing, 'fetch', wraps=engine.routing.fetch) as fetch:
+    with patch.object(engine.ext.routing, 'fetch', wraps=engine.ext.routing.fetch) as fetch:
       for _ in range(5):
         _tick(engine, sm, speed=20.0, fresh=False)
       fetch.assert_not_called()
@@ -413,9 +414,9 @@ class TestRouteEngineDeadReckoning:
   def test_cap_holds_last_distance(self):
     engine, sm, pm = _engine()
     _tick(engine, sm, lon=0.0, fresh=True)
-    engine.dead_reckoning._traveled = MAX_DISTANCE_M + 1.0
+    engine.ext.dead_reckoning._traveled = MAX_DISTANCE_M + 1.0
     sm.stall()
-    engine.dead_reckon(None)
+    dead_reckon(engine, None)
     held = engine.last_position
     engine.send_instruction()
     d1 = _last(pm, 'navInstruction').navInstruction.maneuverDistance
@@ -442,7 +443,7 @@ class TestRouteEngineDeadReckoning:
     engine.step_idx = 2
     sm.stall()
     for _ in range(3):
-      engine.dead_reckon(None)
+      dead_reckon(engine, None)
       engine.send_instruction()
     assert engine.params.get('NavDestination') is not None
     assert engine.route is not None
@@ -450,7 +451,7 @@ class TestRouteEngineDeadReckoning:
   def test_dr_exception_does_not_block_instruction(self):
     engine, sm, pm = _engine()
     _tick(engine, sm, lon=0.0, fresh=True)
-    with patch.object(engine.dead_reckoning, 'estimate', side_effect=RuntimeError('boom')):
+    with patch.object(engine.ext.dead_reckoning, 'estimate', side_effect=RuntimeError('boom')):
       sm.stall()
       engine.update()
     assert _last(pm, 'navInstruction').valid

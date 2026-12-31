@@ -35,7 +35,7 @@ def set_banner(instruction, banners, distance_to_maneuver):
 
 
 class RouteEngine:
-  def __init__(self, sm, pm, params=None, routing=None):
+  def __init__(self, sm, pm, params=None):
     self.sm = sm
     self.pm = pm
     self.params = params if params is not None else Params()
@@ -54,15 +54,7 @@ class RouteEngine:
     self.mapbox_token = os.environ.get("MAPBOX_TOKEN")
     self.api = Api(self.params.get("DongleId")) if self.mapbox_token is None else None
     self.mapbox_host = "https://api.mapbox.com" if self.mapbox_token is not None else API_HOST.rstrip('/') + '/v1/nav'
-    self.ext = NavdExtension(self.params, routing)  # nav_assist
-
-  @property
-  def routing(self):
-    return self.ext.routing
-
-  @property
-  def dead_reckoning(self):
-    return self.ext.dead_reckoning
+    self.ext = NavdExtension(self.params)  # nav_assist
 
   def update(self):
     self.sm.update(0)
@@ -75,10 +67,8 @@ class RouteEngine:
     try:
       self.recompute_route(gps_ok=source is not None)
       self.last_position, self.last_bearing = self.ext.dead_reckon(  # nav_assist
-        route=self.route, route_geometry=self.route_geometry, step_idx=self.step_idx,
-        position=self.last_position, bearing=self.last_bearing, source=source,
-        sm=self.sm, log_mono=self.sm.logMonoTime,
-      )
+        route=self.route, route_geometry=self.route_geometry, step_idx=self.step_idx, position=self.last_position,
+        bearing=self.last_bearing, source=source, sm=self.sm, log_mono=self.sm.logMonoTime)
       self.send_instruction()
     except Exception:
       cloudlog.exception("navd.failed_to_compute")
@@ -117,63 +107,51 @@ class RouteEngine:
       lang = lang.replace('main_', '')
 
     steps = self.ext.fetch_route(self.last_position, destination, self.last_bearing, lang)  # nav_assist
-    if steps is None:
-      token = self.mapbox_token
-      if self.api is not None:
-        token = self.api.get_token()
-
-      params = {
-        'access_token': token,
-        'geometries': 'geojson',
-        'overview': 'full',
-        'steps': 'true',
-        'banner_instructions': 'true',
-        'alternatives': 'false',
-        'language': lang,
-      }
-      if self.last_bearing is not None:
-        params['bearings'] = f"{(self.last_bearing + 360) % 360:.0f},90;"
-
-      coords_str = ';'.join(f'{lon},{lat}' for lon, lat in (self.last_position, destination))
-      url = self.mapbox_host + '/directions/v5/mapbox/driving-traffic/' + coords_str
-      try:
-        resp = requests.get(url, params=params, timeout=10)
-        if resp.status_code != 200:
-          cloudlog.event("API request failed", status_code=resp.status_code, text=resp.text, error=True)
-        resp.raise_for_status()
-
-        r = resp.json()
-        if len(r['routes']):
-          self.route = r['routes'][0]['legs'][0]['steps']
-          self.route_geometry = [np.array(step['geometry']['coordinates'], dtype=np.float64).reshape((-1, 2)) for step in self.route]
-          self.step_idx = 0
-        else:
-          cloudlog.warning("Got empty route response")
-          self.clear_route()
-
-      except requests.exceptions.RequestException:
-        cloudlog.exception("failed to get route")
-        self.clear_route()
-      return
-
-    if not steps:
-      cloudlog.warning("Got empty route response")
+    if steps is not None:  # nav_assist: None means fall through to the official request
+      if not steps:
+        cloudlog.warning("Got empty route response")
       self.clear_route()
+      if steps:
+        self.route, self.route_geometry, self.step_idx = steps, self.ext.geometry(steps), 0
+        self.nav_destination = destination
       return
 
-    self.route = steps
-    self.route_geometry = [
-      np.array(step['geometry']['coordinates'], dtype=np.float64).reshape((-1, 2))
-      for step in self.route
-    ]
-    self.step_idx = 0
+    token = self.mapbox_token
+    if self.api is not None:
+      token = self.api.get_token()
 
-  def dead_reckon(self, source):
-    self.last_position, self.last_bearing = self.ext.dead_reckon(  # nav_assist
-      route=self.route, route_geometry=self.route_geometry, step_idx=self.step_idx,
-      position=self.last_position, bearing=self.last_bearing, source=source,
-      sm=self.sm, log_mono=self.sm.logMonoTime,
-    )
+    params = {
+      'access_token': token,
+      'geometries': 'geojson',
+      'overview': 'full',
+      'steps': 'true',
+      'banner_instructions': 'true',
+      'alternatives': 'false',
+      'language': lang,
+    }
+    if self.last_bearing is not None:
+      params['bearings'] = f"{(self.last_bearing + 360) % 360:.0f},90;"
+
+    coords_str = ';'.join(f'{lon},{lat}' for lon, lat in (self.last_position, destination))
+    url = self.mapbox_host + '/directions/v5/mapbox/driving-traffic/' + coords_str
+    try:
+      resp = requests.get(url, params=params, timeout=10)
+      if resp.status_code != 200:
+        cloudlog.event("API request failed", status_code=resp.status_code, text=resp.text, error=True)
+      resp.raise_for_status()
+
+      r = resp.json()
+      if len(r['routes']):
+        self.route = r['routes'][0]['legs'][0]['steps']
+        self.route_geometry = [np.array(step['geometry']['coordinates'], dtype=np.float64).reshape((-1, 2)) for step in self.route]
+        self.step_idx = 0
+      else:
+        cloudlog.warning("Got empty route response")
+        self.clear_route()
+
+    except requests.exceptions.RequestException:
+      cloudlog.exception("failed to get route")
+      self.clear_route()
 
   def send_instruction(self):
     msg = messaging.new_message('navInstruction', valid=True)
@@ -204,9 +182,7 @@ class RouteEngine:
     msg.navInstruction.distanceRemaining = step['distance'] * remaining + sum(s['distance'] for s in future)
     msg.navInstruction.timeRemaining = step['duration'] * remaining + sum(s['duration'] for s in future)
 
-    target, upcoming = self.ext.fill_upcoming(  # nav_assist
-      self.route, self.step_idx, msg.navInstruction, distance_to_maneuver_along_geometry,
-    )
+    target, upcoming = self.ext.fill_upcoming(self.route, self.step_idx, msg.navInstruction, distance_to_maneuver_along_geometry)  # nav_assist
 
     self.pm.send('navInstruction', msg)
     self.ext.send_context(self.pm, self.route, self.route_geometry, target, upcoming)  # nav_assist

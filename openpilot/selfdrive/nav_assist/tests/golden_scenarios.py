@@ -10,7 +10,7 @@ import numpy as np
 from openpilot.common.realtime import DT_CTRL
 from openpilot.selfdrive.nav_assist.turn.assist import NavTurnAssist, cycle_work
 from openpilot.selfdrive.nav_assist.routing.kakao import kakao_response_to_steps
-from openpilot.selfdrive.navigation.navd import RouteEngine
+from openpilot.selfdrive.nav_assist.tests.navd_engine import make_engine
 from openpilot.selfdrive.navigation.route import METERS_PER_DEGREE, cumulative_distance
 from openpilot.selfdrive.nav_assist.tests.test_auto_lane_change_e2e import drive_alc
 from openpilot.selfdrive.nav_assist.tests.test_lane_hint_e2e import (
@@ -314,7 +314,7 @@ def record_navd():
   )
   sm = _NavSM()
   pm = MagicMock()
-  engine = RouteEngine(sm, pm, params=_NavParams(), routing=routing)
+  engine = make_engine(sm, pm, params=_NavParams(), routing=routing)
   engine.last_position = (0.0, 0.0)
   engine.last_bearing = 90.0
   events = []

@@ -12,7 +12,7 @@ from openpilot.selfdrive.controls.lib.desire_helper import DesireHelper
 from openpilot.selfdrive.nav_assist.alc.request import NO_REQUEST
 from openpilot.selfdrive.nav_assist.alc.nav_advisor import NavLaneChangeAdvisor
 from openpilot.selfdrive.nav_assist.routing.kakao import kakao_response_to_steps
-from openpilot.selfdrive.navigation.navd import RouteEngine
+from openpilot.selfdrive.nav_assist.tests.navd_engine import make_engine
 from openpilot.selfdrive.nav_assist.tests.alc_fixtures import (
   CarSide, Clock, NavSide, Params, car_params, gps, left_turn_model, route_msg,
 )
@@ -29,7 +29,7 @@ def drive_alc(spec, *, alc=True, v_ego=_V_EGO, car=None, hook=None, gps_fix=True
   steps = kakao_response_to_steps(guides_on_line(spec))
   params = Params(AutoLaneChangeEnabled=alc)
   pm = MagicMock()
-  engine = RouteEngine(MagicMock(), pm, params=params, routing=_StaticRouting(steps))
+  engine = make_engine(MagicMock(), pm, params=params, routing=_StaticRouting(steps))
   engine.last_position = tuple(steps[0]['geometry']['coordinates'][0])
   engine.last_bearing = 90.0
   engine.calculate_route((engine.last_position[0] + 0.01, engine.last_position[1]))
