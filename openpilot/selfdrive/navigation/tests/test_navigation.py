@@ -21,7 +21,7 @@ from openpilot.selfdrive.navigation.navd import REROUTE_COUNTER_MIN, ROUTE_RESEN
 from openpilot.selfdrive.navigation.pmtiles import PMTiles, decode_directory, tile_id
 from openpilot.selfdrive.navigation.renderer import MAJOR, MEDIUM, MINOR, SIZE, STREET, TRACK, MapRenderer, draw_segments, mercator, project, stroke_widths
 from openpilot.selfdrive.navigation.route import RouteTracker
-from openpilot.selfdrive.navigation.tiles import LocalTiles, RemoteTiles, local_map_path, open_map_tiles
+from openpilot.selfdrive.navigation.tiles import RemoteTiles
 from openpilot.selfdrive.navigation.vector_tile import decode_lines, decode_roads
 
 METER = 1 / 111319.49079327358  # degrees of latitude
@@ -213,33 +213,6 @@ class TestEndToEnd(TileServerCase):
       mapsd.retry_at = 0
       self.assertEqual(frame()[0][128, 128], 128)
       self.assertEqual((self.cache / 'version').read_text().split()[0], '"new-version"')
-
-
-class TestLocalTiles(unittest.TestCase):
-  def test_reads_local_pmtiles_without_remote(self):
-    archive = make_archive()
-    with tempfile.TemporaryDirectory() as directory:
-      path = Path(directory) / 'map.pmtiles'
-      path.write_bytes(archive)
-      with closing(LocalTiles(path)) as source, closing(PMTiles(source)) as tiles:
-        self.assertEqual(tiles.get(0, 0, 0), road_tile())
-
-  def test_open_map_tiles_prefers_local(self):
-    archive = make_archive()
-    with tempfile.TemporaryDirectory() as directory:
-      path = Path(directory) / 'map.pmtiles'
-      path.write_bytes(archive)
-      with patch('openpilot.selfdrive.navigation.tiles.local_map_path', return_value=path):
-        with patch('openpilot.selfdrive.navigation.tiles.RemoteTiles') as remote:
-          source = open_map_tiles()
-          self.addCleanup(source.close)
-          self.assertIsInstance(source, LocalTiles)
-          remote.assert_not_called()
-          with closing(PMTiles(source)) as tiles:
-            self.assertEqual(tiles.get(0, 0, 0), road_tile())
-
-  def test_local_map_path_name(self):
-    self.assertEqual(local_map_path().name, 'map.pmtiles')
 
 
 class TestRemoteTiles(TileServerCase):

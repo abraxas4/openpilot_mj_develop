@@ -12,7 +12,7 @@ from openpilot.selfdrive.navigation.helpers import latest_gps_source
 from openpilot.selfdrive.navigation.pmtiles import PMTiles
 from openpilot.selfdrive.navigation.renderer import SIZE, MapRenderer
 from openpilot.selfdrive.navigation.route import RouteTracker
-from openpilot.selfdrive.navigation.tiles import open_map_tiles
+from openpilot.selfdrive.nav_assist.mapsd_hook import open_map_tiles  # nav_assist
 
 RETRY_SECONDS = 10
 
