@@ -8,7 +8,7 @@ from unittest.mock import MagicMock, patch
 import numpy as np
 import pytest
 
-from openpilot.selfdrive.navigation.dead_reckoning import (
+from openpilot.selfdrive.nav_assist.navd.dead_reckoning import (
   MAX_DISTANCE_M, RouteDeadReckoning, car_speed_sample,
 )
 from openpilot.selfdrive.navigation.navd import REROUTE_DISTANCE, RouteEngine

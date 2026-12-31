@@ -1,6 +1,6 @@
 import numpy as np
 
-from openpilot.selfdrive.navigation.lane_hint_geometry import (
+from openpilot.selfdrive.nav_assist.navd.lane_hint_context import (
   IntersectionDistanceProvider, LaneHintRouteInfo, MapboxIntersectionDistanceProvider,
   mapbox_last_intersection_to_maneuver_m,
 )

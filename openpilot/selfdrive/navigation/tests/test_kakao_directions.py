@@ -9,7 +9,7 @@ from openpilot.selfdrive.nav_assist.routing.kakao import (
   KAKAO_DIRECTIONS_URL, KakaoRoutingProvider, decode_vertexes, kakao_response_to_steps,
   map_kakao_guide_type,
 )
-from openpilot.selfdrive.navigation.lane_hint_geometry import (
+from openpilot.selfdrive.nav_assist.navd.lane_hint_context import (
   AutoIntersectionDistanceProvider, KakaoIntersectionDistanceProvider, kakao_motorway_segment,
 )
 from openpilot.selfdrive.nav_assist.routing.provider import FallbackRoutingProvider, select_routing_provider

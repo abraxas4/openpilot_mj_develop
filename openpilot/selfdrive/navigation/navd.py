@@ -5,9 +5,9 @@ import openpilot.cereal.messaging as messaging
 from openpilot.common.params import Params
 from openpilot.common.realtime import Ratekeeper
 from openpilot.common.swaglog import cloudlog
-from openpilot.selfdrive.navigation.dead_reckoning import RouteDeadReckoning, car_speed_sample
+from openpilot.selfdrive.nav_assist.navd.dead_reckoning import RouteDeadReckoning, car_speed_sample
 from openpilot.selfdrive.navigation.helpers import latest_gps_source
-from openpilot.selfdrive.navigation.lane_hint_geometry import (
+from openpilot.selfdrive.nav_assist.navd.lane_hint_context import (
   AutoIntersectionDistanceProvider, apply_lane_hint_route_info,
 )
 from openpilot.selfdrive.nav_assist.common.maneuver import select_lane_hint_index

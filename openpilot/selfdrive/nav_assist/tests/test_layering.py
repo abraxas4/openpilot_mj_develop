@@ -9,8 +9,6 @@ PACKAGE = 'openpilot.selfdrive.nav_assist'
 
 # Fork modules that still live outside the package. Later moves delete these entries.
 FORK_MODULES = (
-  'openpilot.selfdrive.navigation.dead_reckoning',
-  'openpilot.selfdrive.navigation.lane_hint_geometry',
   'openpilot.selfdrive.navigation.lane_hint_advisor',
   'openpilot.selfdrive.navigation.lane_hint_manual',
   'openpilot.selfdrive.navigation.auto_lane_change',
@@ -29,8 +27,8 @@ FORK_MODULES = (
 
 # (importer path relative to repo, imported module). Shrinks as hooks replace these.
 ALLOWLIST = {
-  ('openpilot/selfdrive/navigation/navd.py', 'openpilot.selfdrive.navigation.dead_reckoning'),
-  ('openpilot/selfdrive/navigation/navd.py', 'openpilot.selfdrive.navigation.lane_hint_geometry'),
+  ('openpilot/selfdrive/navigation/navd.py', 'openpilot.selfdrive.nav_assist.navd.dead_reckoning'),
+  ('openpilot/selfdrive/navigation/navd.py', 'openpilot.selfdrive.nav_assist.navd.lane_hint_context'),
   ('openpilot/selfdrive/navigation/navd.py', 'openpilot.selfdrive.nav_assist.common.maneuver'),
   ('openpilot/selfdrive/navigation/navd.py', 'openpilot.selfdrive.nav_assist.routing.provider'),
   ('openpilot/selfdrive/controls/controlsd.py', 'openpilot.selfdrive.controls.lib.nav_turn_assist'),
