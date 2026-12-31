@@ -13,7 +13,7 @@ from openpilot.cereal import log
 from openpilot.common.params import Params
 from openpilot.selfdrive.nav_assist.alc.controller import alc_indicator, bsm_available
 from openpilot.selfdrive.ui import UI_BORDER_SIZE
-from openpilot.selfdrive.ui.onroad.nav_destination_button import BTN_SIZE, MARGIN
+from openpilot.selfdrive.nav_assist.ui.destination_button import BTN_SIZE, MARGIN
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.lib.application import FontWeight, MousePos, gui_app
 from openpilot.system.ui.lib.text_measure import measure_text_cached

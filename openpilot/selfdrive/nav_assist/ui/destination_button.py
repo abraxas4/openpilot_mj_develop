@@ -16,7 +16,7 @@ from openpilot.selfdrive.nav_assist.routing.geocode import (
   resolve_mapbox_token,
 )
 from openpilot.selfdrive.ui import UI_BORDER_SIZE
-from openpilot.selfdrive.ui.onroad.nav_destination_ui import (
+from openpilot.selfdrive.nav_assist.ui.destination_ui import (
   FavoritesMenu,
   GeocodeResultsMenu,
   apply_geocode_place,

@@ -356,7 +356,7 @@ class TestLookaheadAndBlink:
     import raylib_nb as rl
     from types import SimpleNamespace
     from unittest.mock import patch
-    from openpilot.selfdrive.ui.onroad import nav_lane_change_arrow as mod
+    from openpilot.selfdrive.nav_assist.ui import arrow as mod
 
     class _Fixed:
       def __init__(self):
@@ -499,8 +499,9 @@ class TestControlsHasNoNav:
       'NavLateralAssist', 'navLateralAssistState', 'NavLaneAdvisor', 'LaneChangeHint', 'navLaneHintContext',
     ):
       assert needle not in text, f'controlsd still references {needle}'
-    assert 'NavTurnAssist' in text
-    assert 'navInstruction' in text
+    assert 'nav_assist.controlsd_hook' in text
+    hook = (Path(__file__).resolve().parents[2] / 'nav_assist' / 'controlsd_hook.py').read_text()
+    assert 'navInstruction' in hook
 
 
 class _FixedHint(LaneChangeHint):
@@ -531,7 +532,7 @@ class TestArrowUsesOnlyInterface:
     assert st.stage == HintStage.large
 
   def test_widget_source_uses_only_hint_interface(self):
-    path = Path(__file__).resolve().parents[1] / 'onroad' / 'nav_lane_change_arrow.py'
+    path = Path(__file__).resolve().parents[1] / '..' / 'nav_assist' / 'ui' / 'arrow.py'
     src = path.read_text()
     assert 'LaneChangeHint' in src
     assert 'self._hint.state()' in src

@@ -6,7 +6,7 @@ import os
 
 import pytest
 
-from openpilot.selfdrive.ui.onroad.nav_arrow_geometry import (
+from openpilot.selfdrive.nav_assist.ui.arrow_geometry import (
   FRONT_FACE_SIGN, chevron_polygons, orient_fan, signed_area,
 )
 
@@ -109,7 +109,7 @@ def test_orient_fan_keeps_center():
 def test_draw_chevron_passes_oriented_points():
   pytest.importorskip('raylib_nb')
   from unittest.mock import patch
-  from openpilot.selfdrive.ui.onroad import nav_lane_change_arrow as mod
+  from openpilot.selfdrive.nav_assist.ui import arrow as mod
 
   arrow = mod.NavLaneChangeArrow(hint=_InactiveHint())
   for direction in (-1, 1):
@@ -129,7 +129,7 @@ def test_both_chevrons_render_pixels():
   pytest.importorskip('raylib_nb')
   os.environ.setdefault('RAYLIB_BACKEND', 'headless')
   import raylib_nb as rl
-  from openpilot.selfdrive.ui.onroad.nav_lane_change_arrow import NavLaneChangeArrow
+  from openpilot.selfdrive.nav_assist.ui.arrow import NavLaneChangeArrow
 
   rl.init_window(320, 240, 'chevron')
   try:

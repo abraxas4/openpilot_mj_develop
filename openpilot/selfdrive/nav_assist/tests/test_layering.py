@@ -10,22 +10,15 @@ PACKAGE = 'openpilot.selfdrive.nav_assist'
 # Fork modules that still live outside the package. Later moves delete these entries.
 FORK_MODULES = (
   'openpilot.selfdrive.ui.onroad.lane_change_hint',
-  'openpilot.selfdrive.ui.onroad.nav_lane_change_arrow',
-  'openpilot.selfdrive.ui.onroad.nav_arrow_geometry',
-  'openpilot.selfdrive.ui.onroad.nav_control_switches',
-  'openpilot.selfdrive.ui.onroad.nav_destination_button',
-  'openpilot.selfdrive.ui.onroad.nav_destination_ui',
-  'openpilot.selfdrive.ui.widgets.nav_destination',
-  'openpilot.selfdrive.ui.onroad.navigation',
 )
 
 # (importer path relative to repo, imported module). Shrinks as hooks replace these.
 ALLOWLIST = {
-  ('openpilot/selfdrive/ui/onroad/augmented_road_view.py', 'openpilot.selfdrive.ui.onroad.nav_control_switches'),
-  ('openpilot/selfdrive/ui/onroad/augmented_road_view.py', 'openpilot.selfdrive.ui.onroad.nav_destination_button'),
-  ('openpilot/selfdrive/ui/onroad/augmented_road_view.py', 'openpilot.selfdrive.ui.onroad.nav_lane_change_arrow'),
-  ('openpilot/selfdrive/ui/onroad/augmented_road_view.py', 'openpilot.selfdrive.ui.onroad.navigation'),
-  ('openpilot/selfdrive/ui/layouts/settings/developer.py', 'openpilot.selfdrive.ui.widgets.nav_destination'),
+  ('openpilot/selfdrive/ui/onroad/augmented_road_view.py', 'openpilot.selfdrive.nav_assist.ui.switches'),
+  ('openpilot/selfdrive/ui/onroad/augmented_road_view.py', 'openpilot.selfdrive.nav_assist.ui.destination_button'),
+  ('openpilot/selfdrive/ui/onroad/augmented_road_view.py', 'openpilot.selfdrive.nav_assist.ui.arrow'),
+  ('openpilot/selfdrive/ui/onroad/augmented_road_view.py', 'openpilot.selfdrive.nav_assist.ui.panel'),
+  ('openpilot/selfdrive/ui/layouts/settings/developer.py', 'openpilot.selfdrive.nav_assist.ui.nav_destination'),
   ('openpilot/tools/nav_turn_assist/replay_synthetic.py', 'openpilot.selfdrive.nav_assist.turn.assist'),
   ('openpilot/tools/nav_turn_assist/replay_synthetic.py', 'openpilot.selfdrive.controls.tests.test_nav_turn_assist'),
 }

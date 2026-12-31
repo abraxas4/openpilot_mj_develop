@@ -1,5 +1,5 @@
 from openpilot.common.params import Params
-from openpilot.selfdrive.ui.widgets.nav_destination import nav_destination_item
+from openpilot.selfdrive.nav_assist.ui.nav_destination import nav_destination_item
 from openpilot.selfdrive.ui.widgets.ssh_key import ssh_key_item
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.widgets import Widget

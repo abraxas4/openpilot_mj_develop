@@ -8,7 +8,7 @@ import raylib_nb as rl
 
 from openpilot.common.params import Params
 from openpilot.selfdrive.nav_assist.routing.destination import format_destination
-from openpilot.selfdrive.ui.onroad.nav_destination_button import NavDestinationMenu
+from openpilot.selfdrive.nav_assist.ui.destination_button import NavDestinationMenu
 from openpilot.system.ui.lib.application import gui_app, FontWeight
 from openpilot.system.ui.lib.multilang import tr, tr_noop
 from openpilot.system.ui.lib.text_measure import measure_text_cached

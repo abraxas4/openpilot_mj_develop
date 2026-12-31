@@ -8,10 +8,10 @@ from openpilot.selfdrive.ui.onroad.alert_renderer import AlertRenderer, get_aler
 from openpilot.selfdrive.ui.onroad.driver_state import DriverStateRenderer
 from openpilot.selfdrive.ui.onroad.hud_renderer import HudRenderer
 from openpilot.selfdrive.ui.onroad.model_renderer import ModelRenderer
-from openpilot.selfdrive.ui.onroad.nav_control_switches import NavControlSwitches
-from openpilot.selfdrive.ui.onroad.nav_destination_button import NavDestinationButton
-from openpilot.selfdrive.ui.onroad.nav_lane_change_arrow import NavLaneChangeArrow
-from openpilot.selfdrive.ui.onroad.navigation import NavigationPanel
+from openpilot.selfdrive.nav_assist.ui.switches import NavControlSwitches
+from openpilot.selfdrive.nav_assist.ui.destination_button import NavDestinationButton
+from openpilot.selfdrive.nav_assist.ui.arrow import NavLaneChangeArrow
+from openpilot.selfdrive.nav_assist.ui.panel import NavigationPanel
 from openpilot.selfdrive.ui.onroad.cameraview import CameraView
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.common.transformations.camera import DEVICE_CAMERAS, DeviceCameraConfig, view_frame_from_device_frame

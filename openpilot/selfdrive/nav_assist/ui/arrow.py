@@ -15,9 +15,9 @@ from openpilot.selfdrive.ui import UI_BORDER_SIZE
 from openpilot.selfdrive.ui.onroad.lane_change_hint import (
   HintStage, LaneChangeHint, LaneChangeHintState, NavLaneAdvisor,
 )
-from openpilot.selfdrive.ui.onroad.nav_arrow_geometry import chevron_polygons
-from openpilot.selfdrive.ui.onroad.nav_control_switches import SWITCHES_WIDTH
-from openpilot.selfdrive.ui.onroad.nav_destination_button import BTN_SIZE, MARGIN
+from openpilot.selfdrive.nav_assist.ui.arrow_geometry import chevron_polygons
+from openpilot.selfdrive.nav_assist.ui.switches import SWITCHES_WIDTH
+from openpilot.selfdrive.nav_assist.ui.destination_button import BTN_SIZE, MARGIN
 from openpilot.system.ui.lib.application import FontWeight, gui_app
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.widgets import Widget

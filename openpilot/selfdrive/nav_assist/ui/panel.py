@@ -12,7 +12,7 @@ from openpilot.selfdrive.navigation.helpers import latest_gps_source
 from openpilot.selfdrive.navigation.renderer import EGO, ROUTE_INTENSITY, SIZE
 from openpilot.selfdrive.ui import UI_BORDER_SIZE
 from openpilot.selfdrive.ui.onroad.cameraview import CONNECTION_RETRY_INTERVAL
-from openpilot.selfdrive.ui.onroad.nav_destination_button import BTN_SIZE, MARGIN
+from openpilot.selfdrive.nav_assist.ui.destination_button import BTN_SIZE, MARGIN
 from openpilot.selfdrive.ui.ui_state import ui_state
 from openpilot.system.ui.lib.application import FontWeight, MousePos, TextAlignmentVertical
 from openpilot.system.ui.widgets import Widget
