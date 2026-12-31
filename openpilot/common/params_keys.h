@@ -99,9 +99,8 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"NavFavorites", {PERSISTENT, JSON}},
     {"NavLateralAssistEnabled", {PERSISTENT, BOOL, "1"}},  // USE: on-screen lane-hint guidance on/off
     {"NavLaneHintManual", {PERSISTENT | DONT_LOG, JSON}},  // manual fork supplements; see lane_hint_manual.py
-    // Unused. Future virtual-blinker auto LC would consume LaneChangeHint via a carState
-    // adapter into DesireHelper plus a side-lane check (do not steer from nav).
-    {"AutoLaneChangeEnabled", {PERSISTENT, BOOL, "0"}},
+    // ALC: nav lane-maneuver hint acts as a virtual blinker into DesireHelper (no real lamps). Default/boot OFF.
+    {"AutoLaneChangeEnabled", {CLEAR_ON_MANAGER_START, BOOL, "0"}},
     {"NetworkMetered", {PERSISTENT, BOOL}},
     {"ObdMultiplexingChanged", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION | CLEAR_ON_OFFROAD_TRANSITION, BOOL}},
     {"ObdMultiplexingEnabled", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION | CLEAR_ON_OFFROAD_TRANSITION, BOOL}},
