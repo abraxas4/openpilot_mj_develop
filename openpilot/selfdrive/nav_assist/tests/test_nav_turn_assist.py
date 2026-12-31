@@ -514,6 +514,7 @@ def test_param_read_failure_defaults_on():
   assert assist._enabled is True
 
 
+@pytest.mark.nav_timing
 @pytest.mark.parametrize('kind,km', [('straight', 50.0), ('straight', 300.0), ('noisy', 50.0), ('noisy', 300.0)])
 def test_route_build_cycle_stays_under_1ms(kind, km):
   import time
