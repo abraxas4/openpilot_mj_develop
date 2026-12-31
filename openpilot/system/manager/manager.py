@@ -18,6 +18,7 @@ from openpilot.system.manager.process_config import managed_processes
 from openpilot.system.athena.registration import register, UNREGISTERED_DONGLE_ID
 from openpilot.common.swaglog import cloudlog, add_file_handler
 from openpilot.common.version import get_build_metadata
+from openpilot.selfdrive.nav_assist.manager_hook import migrate_params  # nav_assist
 from openpilot.common.hardware.hw import Paths
 
 
@@ -46,12 +47,7 @@ def manager_init() -> None:
     if default_value is not None and params.get(k) is None:
       params.put(k, default_value, block=True)
 
-  # One-time: old NavigationEnabled default was off; turn it on once for existing devices.
-  # After NavigationEnabledMigrated is set, an explicit user off stays off across reboots.
-  if not params.get_bool("NavigationEnabledMigrated"):
-    if not params.get_bool("NavigationEnabled"):
-      params.put_bool("NavigationEnabled", True, block=True)
-    params.put_bool("NavigationEnabledMigrated", True, block=True)
+  migrate_params(params)  # nav_assist
 
   # Create folders needed for msgq
   try:
