@@ -21,6 +21,7 @@ import numpy as np
 
 from openpilot.common.realtime import DT_CTRL
 from openpilot.common.swaglog import cloudlog
+from openpilot.selfdrive.nav_assist.common.gps import fresh_gps_external_first as fresh_gps
 from openpilot.selfdrive.nav_assist.common.maneuver import hint_direction, is_lane_change_maneuver, turn_direction
 from openpilot.selfdrive.navigation.route import local_meters, nearest_segment
 
@@ -905,26 +906,6 @@ def driver_intent_curvature(vm, angle_deg, rate_deg, angle_offset_deg, roll, v_e
   return float(np.clip(k_pred + k_lead, float(measured) - K_DRV_BAND, float(measured) + K_DRV_BAND))
 
 
-def fresh_gps(sm, now_ns: int):
-  best = None
-  best_t = -1
-  for service in ('gpsLocationExternal', 'gpsLocation'):
-    try:
-      if not sm.valid[service]:
-        continue
-      msg = sm[service]
-      if not bool(getattr(msg, 'hasFix', False)):
-        continue
-      sent = int(sm.logMonoTime[service])
-      age = (int(now_ns) - sent) * 1e-9
-      if -1e-3 <= age < GPS_MAX_AGE_S and sent > best_t:
-        best = (service, msg, sent)
-        best_t = sent
-    except (KeyError, TypeError, AttributeError):
-      continue
-  return best
-
-
 @dataclass
 class NavTurnDebug:
   mode: str = 'pass'
@@ -1145,26 +1126,6 @@ class _RouteBuild:
     i0 = max(0, min(i0, n - 2))
     i1 = max(i0 + 2, min(n, i1 + 1))
     return i0, i1, float(self._raw_s[i0])
-
-
-def apply_nav_turn_assist(controls, k_in, CS, sm, curvature, VM, lp, lat_delay, active):
-  """Run NavTurnAssist, or pass the original curvature through after a failure."""
-  if getattr(controls, '_nav_turn_assist_latched', False):
-    try:
-      return controls.nav_turn_assist.fail_fade(k_in)
-    except Exception:
-      return k_in
-  try:
-    return controls.nav_turn_assist.update(k_in, CS, sm, curvature, VM, lp, lat_delay, active)
-  except Exception:
-    if not getattr(controls, '_nav_turn_assist_failed_logged', False):
-      cloudlog.exception("nav_turn_assist.failed")
-      controls._nav_turn_assist_failed_logged = True
-    controls._nav_turn_assist_latched = True
-    try:
-      return controls.nav_turn_assist.fail_fade(k_in)
-    except Exception:
-      return k_in
 
 
 class NavTurnAssist:

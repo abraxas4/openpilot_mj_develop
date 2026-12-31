@@ -21,3 +21,28 @@ def fresh_gps_fix(sm, now: float, max_age_s: float) -> str | None:
     except (KeyError, TypeError, AttributeError):
       continue
   return best
+
+
+def fresh_gps_external_first(sm, now_ns: int, max_age_s: float = 1.5):
+  """NTA GPS freshness. gpsLocationExternal wins a tie. now is carState nanoseconds.
+
+  Returns (service, msg, sent_ns) or None. Kept separate from fresh_gps_fix,
+  which uses float seconds and prefers gpsLocation on a tie.
+  """
+  best = None
+  best_t = -1
+  for service in ('gpsLocationExternal', 'gpsLocation'):
+    try:
+      if not sm.valid[service]:
+        continue
+      msg = sm[service]
+      if not bool(getattr(msg, 'hasFix', False)):
+        continue
+      sent = int(sm.logMonoTime[service])
+      age = (int(now_ns) - sent) * 1e-9
+      if -1e-3 <= age < max_age_s and sent > best_t:
+        best = (service, msg, sent)
+        best_t = sent
+    except (KeyError, TypeError, AttributeError):
+      continue
+  return best

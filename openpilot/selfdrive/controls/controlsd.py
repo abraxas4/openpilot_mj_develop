@@ -13,7 +13,7 @@ from openpilot.common.swaglog import cloudlog
 from opendbc.car.car_helpers import interfaces
 from opendbc.car.vehicle_model import VehicleModel
 from openpilot.selfdrive.controls.lib.drive_helpers import PathSteerHelper, clip_curvature
-from openpilot.selfdrive.nav_assist.turn.assist import NavTurnAssist, apply_nav_turn_assist
+from openpilot.selfdrive.nav_assist.controlsd_hook import NAV_TURN_SERVICES, NavTurnAssistHook  # nav_assist
 from openpilot.selfdrive.controls.lib.latcontrol import LatControl
 from openpilot.selfdrive.controls.lib.latcontrol_pid import LatControlPID
 from openpilot.selfdrive.controls.lib.latcontrol_angle import LatControlAngle, STEER_ANGLE_SATURATION_THRESHOLD
@@ -45,22 +45,19 @@ class Controls:
 
     self.CI = interfaces[self.CP.carFingerprint](self.CP)
 
-    _nav_turn_services = ['navInstruction', 'navRoute', 'gpsLocation', 'gpsLocationExternal']
     self.sm = messaging.SubMaster(['lateralDelay', 'vehicleParameters', 'lateralTorqueParameters', 'modelV2', 'selfdriveState',
                                    'extrinsicsCalibration', 'deviceMotion', 'longitudinalPlan', 'lateralManeuverPlan', 'carState', 'carOutput',
                                    'driverMonitoringState', 'onroadEvents', 'driverAssistance', 'frogpilotCarState',
-                                   *_nav_turn_services], poll='selfdriveState',
-                                  ignore_alive=_nav_turn_services, ignore_avg_freq=_nav_turn_services,
-                                  ignore_valid=_nav_turn_services)
+                                   *NAV_TURN_SERVICES], poll='selfdriveState',
+                                  ignore_alive=NAV_TURN_SERVICES, ignore_avg_freq=NAV_TURN_SERVICES,
+                                  ignore_valid=NAV_TURN_SERVICES)  # nav_assist
     self.pm = messaging.PubMaster(['carControl', 'controlsState'])
 
     self.steer_limited_by_safety = False
     self.curvature = 0.0
     self.desired_curvature = 0.0
     self.path_steer = PathSteerHelper()
-    self.nav_turn_assist = NavTurnAssist(self.params, self.CP)
-    self._nav_turn_assist_latched = False
-    self._nav_turn_assist_failed_logged = False
+    self.nav_turn_assist = NavTurnAssistHook(self.params, self.CP)  # nav_assist
     self.aol_standstill_frames = 0
     self.aol_high_speed_temp_event_active = False
     self.aol_temp_fault_frames = 0
@@ -193,9 +190,9 @@ class Controls:
         self.path_steer.reset()
         new_desired_curvature = action_curvature
     lat_delay = self.sm["lateralDelay"].lateralDelay + LAT_SMOOTH_SECONDS
-    new_desired_curvature = apply_nav_turn_assist(
-      self, new_desired_curvature, CS, self.sm, self.curvature, self.VM, lp, lat_delay,
-      active=CC.latActive and not self.sm.valid['lateralManeuverPlan'])
+    new_desired_curvature = self.nav_turn_assist.apply(
+      new_desired_curvature, CS, self.sm, self.curvature, self.VM, lp, lat_delay,
+      active=CC.latActive and not self.sm.valid['lateralManeuverPlan'])  # nav_assist
     self.desired_curvature, curvature_limited = clip_curvature(CS.vEgo, self.desired_curvature, new_desired_curvature, lp.roll)
 
     actuators.curvature = self.desired_curvature

@@ -1,7 +1,6 @@
 """controlsd NavTurnAssist exception isolation."""
-from types import SimpleNamespace
 
-from openpilot.selfdrive.nav_assist.turn.assist import apply_nav_turn_assist
+from openpilot.selfdrive.nav_assist.controlsd_hook import NavTurnAssistHook
 
 
 class _Boom:
@@ -12,19 +11,21 @@ class _Boom:
     self.calls += 1
     raise RuntimeError('assist failed')
 
+  def fail_fade(self, k_in):
+    return k_in
+
 
 def test_nav_turn_assist_exception_passes_curvature_and_latches(monkeypatch):
   logs = []
-  monkeypatch.setattr('openpilot.selfdrive.nav_assist.turn.assist.cloudlog.exception', lambda msg: logs.append(msg))
-  holder = SimpleNamespace(
-    nav_turn_assist=_Boom(),
-    _nav_turn_assist_latched=False,
-    _nav_turn_assist_failed_logged=False,
-  )
+  monkeypatch.setattr('openpilot.selfdrive.nav_assist.controlsd_hook.cloudlog.exception', lambda msg: logs.append(msg))
+  hook = NavTurnAssistHook.__new__(NavTurnAssistHook)
+  hook._assist = _Boom()
+  hook._latched = False
+  hook._failed_logged = False
   args = (None, None, 0.0, None, None, 0.2, True)
-  assert apply_nav_turn_assist(holder, 0.04, *args) == 0.04
-  assert holder._nav_turn_assist_latched is True
+  assert hook.apply(0.04, *args) == 0.04
+  assert hook._latched is True
   assert logs == ['nav_turn_assist.failed']
-  assert apply_nav_turn_assist(holder, 0.05, *args) == 0.05
-  assert holder.nav_turn_assist.calls == 1
+  assert hook.apply(0.05, *args) == 0.05
+  assert hook._assist.calls == 1
   assert logs == ['nav_turn_assist.failed']

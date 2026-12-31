@@ -9,7 +9,6 @@ PACKAGE = 'openpilot.selfdrive.nav_assist'
 
 # Fork modules that still live outside the package. Later moves delete these entries.
 FORK_MODULES = (
-  'openpilot.selfdrive.nav_assist.turn.assist',
   'openpilot.selfdrive.ui.onroad.lane_change_hint',
   'openpilot.selfdrive.ui.onroad.nav_lane_change_arrow',
   'openpilot.selfdrive.ui.onroad.nav_arrow_geometry',
@@ -22,8 +21,6 @@ FORK_MODULES = (
 
 # (importer path relative to repo, imported module). Shrinks as hooks replace these.
 ALLOWLIST = {
-  ('openpilot/selfdrive/controls/controlsd.py', 'openpilot.selfdrive.nav_assist.turn.assist'),
-  ('openpilot/tools/nav_turn_assist/replay_synthetic.py', 'openpilot.selfdrive.nav_assist.turn.assist'),
   ('openpilot/selfdrive/ui/onroad/augmented_road_view.py', 'openpilot.selfdrive.ui.onroad.nav_control_switches'),
   ('openpilot/selfdrive/ui/onroad/augmented_road_view.py', 'openpilot.selfdrive.ui.onroad.nav_destination_button'),
   ('openpilot/selfdrive/ui/onroad/augmented_road_view.py', 'openpilot.selfdrive.ui.onroad.nav_lane_change_arrow'),
