@@ -828,6 +828,61 @@ def test_return_leg_heading_beats_closer_outbound():
   assert blind.available is False
 
 
+def _out_and_back_profile():
+  xs, ys = [], []
+  for x in np.arange(0.0, 400.0, 4.0):
+    xs.append(float(x))
+    ys.append(0.0)
+  for y in np.arange(2.0, 9.0, 2.0):
+    xs.append(400.0)
+    ys.append(float(y))
+  for x in np.arange(398.0, -1.0, -4.0):
+    xs.append(float(x))
+    ys.append(7.0)
+  return RouteCurvatureProfile.from_local_xy(xs, ys)
+
+
+def test_ambiguous_heading_recovers_when_moving():
+  profile = _out_and_back_profile()
+  car = (200.0, 2.6)
+  est = AlongTrackEstimator()
+  # Stopped, so heading is unusable and the opposite legs stay ambiguous.
+  est.correct(profile, car, None, 0.0, None, 1.0, 1.0, full_search=True)
+  guard = 0
+  while est.search_pending and guard < 10000:
+    est.continue_search(profile, 1.0)
+    guard += 1
+  assert est._heading_ambiguous
+  assert est.available is False
+  for i in range(6):
+    now = 2.0 + i
+    est.correct(profile, car, 270.0, 3.0, 5.0, now, now, full_search=False)
+    guard = 0
+    while est.search_pending and guard < 10000:
+      est.continue_search(profile, now)
+      guard += 1
+  assert not est._heading_ambiguous
+  assert est.s_est > 450.0
+  assert est.available
+
+
+def test_heading_matching_neither_leg_stays_unavailable():
+  profile = _out_and_back_profile()
+  car = (200.0, 2.6)
+  # Northbound heading matches neither the eastbound nor the westbound leg.
+  est = _match_profile(profile, car, 0.0, speed=3.0)
+  assert est._heading_ambiguous
+  for i in range(4):
+    now = 2.0 + i
+    est.correct(profile, car, 0.0, 3.0, 5.0, now, now, full_search=False)
+    guard = 0
+    while est.search_pending and guard < 10000:
+      est.continue_search(profile, now)
+      guard += 1
+    assert est.available is False
+  assert est._heading_ambiguous
+
+
 def test_continuity_keeps_predicted_leg_when_other_leg_is_closer():
   xs, ys = [], []
   for x in np.arange(0.0, 400.0, 4.0):

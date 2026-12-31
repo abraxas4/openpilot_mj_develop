@@ -654,6 +654,8 @@ class AlongTrackEstimator:
       return
     self._now_mono = float(t_now)
     want_search = full_search or not self._have_fix
+    if self._heading_ambiguous and self._heading_usable(bearing_deg, speed, bearing_acc_deg):
+      want_search = True
     if want_search and float(t_now) < self._next_research_mono and not self.search_pending:
       want_search = False
     if want_search:
@@ -784,7 +786,10 @@ class AlongTrackEstimator:
     agreed = [row for row in refined if row[2] is None or row[2] <= HEADING_AGREE_DEG]
     pool = agreed or refined
     self._heading_ambiguous = False
-    if not heading_known:
+    if heading_known and not agreed:
+      # A usable heading that matches no nearby leg must not pick a side.
+      self._heading_ambiguous = True
+    elif not heading_known:
       tangents = [math.degrees(profile.psi_at(row[0])) % 360.0 for row in pool]
       for i, a in enumerate(tangents):
         for b in tangents[i + 1:]:
