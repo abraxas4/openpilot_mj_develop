@@ -1,7 +1,6 @@
 """Optional virtual-blinker input for DesireHelper. Default matches official behaviour."""
 from __future__ import annotations
 
-import abc
 from dataclasses import dataclass
 
 from openpilot.cereal import log
@@ -36,9 +35,3 @@ class _VirtualBlinkerView:
 
   def __getattr__(self, name):
     return getattr(self._cs, name)
-
-
-class LaneChangeRequestSource(abc.ABC):
-  @abc.abstractmethod
-  def update(self, sm, model_v2, lane_change_state) -> LaneChangeRequest:
-    ...

@@ -1,96 +1,133 @@
-"""Opt-in auto lane change from a nav lane-maneuver hint.
+"""Nav auto lane change advisor.
 
-Default and boot OFF. Motorway only in this version: Mapbox never sets
-isMotorway, so ALC does not fire on Mapbox routes. Turns never drive ALC.
-The virtual blinker is local to DesireHelper and never commands the real lamps.
+Motorway exits and forks may prompt inside 500 m. Left, right and U-turn
+maneuvers may prompt only from 300 m to 150 m, one lane toward the turn, and
+never when the model shows the car is already in that outer lane.
+Roundabouts, arrive, and sided keep guides never prompt.
 
-AutoLaneChangeEnabled is read every modeld frame so the toggle stops a change
-promptly. GEN, USE and destination use a <=1 s cache.
+A prompt requires a fresh real GPS fix, not dead reckoning. Mapbox never sets
+isMotorway, so motorway prompts do not fire on Mapbox routes. Turns are not
+motorway-only. The advisor never commands the real lamps.
 """
 from __future__ import annotations
 
 import collections
+import math
 from types import SimpleNamespace
 
-from openpilot.cereal import log
+import numpy as np
+
 from openpilot.common.realtime import DT_MDL
 from openpilot.common.swaglog import cloudlog
+from openpilot.selfdrive.controls.lib.auto_lane_change_controller import (
+  LaneChangeAdvisor, LaneChangeProposal, NO_PROPOSAL,
+)
 from openpilot.selfdrive.controls.lib.desire_helper import LANE_CHANGE_SPEED_MIN
-from openpilot.selfdrive.controls.lib.auto_lane_change_controller import alc_indicator as alc_indicator
-from openpilot.selfdrive.controls.lib.auto_lane_change_controller import bsm_available as bsm_available
-from openpilot.selfdrive.controls.lib.lane_change_request import (
-  NO_REQUEST, LaneChangeRequest, LaneChangeRequestSource,
-)
+from openpilot.selfdrive.navigation.helpers import fresh_gps_fix
+from openpilot.selfdrive.navigation.lane_hint_advisor import HintStage, ManeuverKind, NavLaneAdvisor
 from openpilot.selfdrive.navigation.lane_hint_target import (
-  is_lane_change_maneuver, maneuver_direction, select_lane_hint_index,
+  maneuver_direction, select_lane_hint_index, turn_direction,
 )
-from openpilot.selfdrive.ui.onroad.lane_change_hint import HintStage, ManeuverKind, NavLaneAdvisor
+from openpilot.selfdrive.navigation.route import RouteTracker, local_meters
 
-LaneChangeState = log.LaneChangeState
-LaneChangeDirection = log.LaneChangeDirection
-
-AUTO_LC_MOTORWAY_ONLY = True
-AUTO_LC_MIN_REMAINING_M = 100.0
-AUTO_LC_LEAD_TIME_S = 8.0
-AUTO_LC_SIGNAL_S = 2.0
-AUTO_LC_START_TIMEOUT_S = 6.0
+AUTO_LC_TYPES = {'off ramp', 'fork'}
+MIN_MOTORWAY_SEG_M = 1000.0
+MIN_SPEED_MS = 60.0 / 3.6
+FIRST_SEEN_MIN_M = 600.0
+TURN_WINDOW_FAR_M = 300.0
+TURN_WINDOW_NEAR_M = 150.0
+TURN_FIRST_SEEN_MIN_M = 400.0  # turn prompts start at 300 m; 100 m margin, same idea as 600 m
 NAV_STALE_S = 2.5
+PAIR_MAX_SKEW_S = 0.5
+GPS_FRESH_S = 1.5
+POST_FIX_GUARD_S = 1.0
+MAX_ROUTE_LATERAL_M = 15.0
+ROUTE_CHUNK_PTS = 2000
+ADJ_IDXS = (5, 9, 13, 17)
+ADJ_INNER_PROB_MIN = 0.5
+ADJ_OUTER_PROB_MIN = 0.7
+ADJ_WIDTH_MIN_M = 2.8
+ADJ_WIDTH_MAX_M = 4.2
+ADJ_EDGE_GAP_MIN_M = 1.0
+ADJ_EDGE_STD_MAX = 1.0
+ADJ_STABLE_S = 1.0
 PARAM_CACHE_S = 1.0
-ADJ_IDX = 9  # X_IDXS[9] ≈ 15.2 m ahead
+PROMPTED_MAX = 256
 
-_IDLE = 'idle'
-_SIGNALING = 'signaling'
-_REQUESTING = 'requesting'
-_CHANGING = 'changing'
+NAV_SERVICES = ['navInstruction', 'navLaneHintContext', 'navRoute', 'gpsLocation', 'gpsLocationExternal']
 
 
-def adjacent_lane_available(m, direction) -> bool:
-  """Heuristic: outer line looks like a lane and the road edge is beyond it."""
+def adjacent_lane_evidence(m, direction) -> bool:
+  """True only when the adjacent space looks like a lane at several distances."""
   try:
     s = -1.0 if direction < 0 else 1.0
     inner, outer, edge = (1, 0, 0) if direction < 0 else (2, 3, 1)
-    if m.laneLineProbs[inner] < 0.5 or m.laneLineProbs[outer] < 0.5:
+    inner_p = float(m.laneLineProbs[inner])
+    outer_p = float(m.laneLineProbs[outer])
+    edge_std = float(m.roadEdgeStds[edge])
+    if not (math.isfinite(inner_p) and math.isfinite(outer_p) and math.isfinite(edge_std)):
       return False
-    y_in = s * m.laneLines[inner].y[ADJ_IDX]
-    y_out = s * m.laneLines[outer].y[ADJ_IDX]
-    w = y_out - y_in
-    if not (2.8 <= w <= 4.2):
+    if inner_p < ADJ_INNER_PROB_MIN or outer_p < ADJ_OUTER_PROB_MIN or edge_std > ADJ_EDGE_STD_MAX:
       return False
-    if m.roadEdgeStds[edge] > 1.0:
-      return False
-    return s * m.roadEdges[edge].y[ADJ_IDX] - y_in >= w + 1.0
-  except (AttributeError, IndexError, TypeError):
+    for idx in ADJ_IDXS:
+      y_in = s * float(m.laneLines[inner].y[idx])
+      y_out = s * float(m.laneLines[outer].y[idx])
+      y_edge = s * float(m.roadEdges[edge].y[idx])
+      if not (math.isfinite(y_in) and math.isfinite(y_out) and math.isfinite(y_edge)):
+        return False
+      width = y_out - y_in
+      if not (ADJ_WIDTH_MIN_M <= width <= ADJ_WIDTH_MAX_M):
+        return False
+      if not (y_edge - y_out > ADJ_EDGE_GAP_MIN_M):
+        return False
+    return True
+  except (AttributeError, IndexError, TypeError, ValueError):
     return False
 
 
-def _lc_direction(hint_direction: int):
-  if hint_direction < 0:
-    return LaneChangeDirection.left
-  if hint_direction > 0:
-    return LaneChangeDirection.right
-  return LaneChangeDirection.none
+def already_in_turn_lane(m, direction) -> bool:
+  """True when the model shows no adjacent lane on the turn side."""
+  return not adjacent_lane_evidence(m, direction)
+
+
+class AdjacentLaneStability:
+  def __init__(self):
+    self._dir = 0
+    self._since = None
+
+  def reset(self) -> None:
+    self._dir = 0
+    self._since = None
+
+  def update(self, evidence: bool, direction: int, now: float) -> bool:
+    if not evidence or direction == 0 or direction != self._dir:
+      self._dir = direction if evidence else 0
+      self._since = now if evidence and direction != 0 else None
+      return False
+    if self._since is None:
+      self._since = now
+    return (now - self._since) + 1e-9 >= ADJ_STABLE_S
 
 
 class _CachedParams:
-  """GEN/USE/destination refresh at 1 Hz. AutoLaneChangeEnabled is read every call."""
-
   def __init__(self, params):
     self._params = params
     self._last = -1e9
     self._assist = False
-    self._gen = False
     self._dest = None
     self._manual = None
-    self.alc = False
 
   def refresh(self, now: float) -> None:
-    self.alc = bool(self._params.get_bool('AutoLaneChangeEnabled'))
-    if now - self._last >= PARAM_CACHE_S:
+    if now - self._last < PARAM_CACHE_S:
+      return
+    try:
       self._assist = bool(self._params.get_bool('NavLateralAssistEnabled'))
-      self._gen = bool(self._params.get_bool('NavigationEnabled'))
       self._dest = self._params.get('NavDestination')
       self._manual = self._params.get('NavLaneHintManual')
-      self._last = now
+    except Exception:
+      self._assist = False
+      self._dest = None
+    self._last = now
 
   def get(self, key):
     if key == 'NavDestination':
@@ -102,332 +139,387 @@ class _CachedParams:
   def get_bool(self, key):
     if key == 'NavLateralAssistEnabled':
       return self._assist
-    if key == 'NavigationEnabled':
-      return self._gen
-    if key == 'AutoLaneChangeEnabled':
-      return self.alc
     return bool(self._params.get_bool(key))
 
   def put(self, key, value, block=True):
     return self._params.put(key, value, block=block)
 
 
-class NavAutoLaneChange(LaneChangeRequestSource):
-  def __init__(self, CP, params):
+class _NavView:
+  """Hint-advisor view: nav from the ALC subscriber, carState from modeld."""
+
+  def __init__(self, car_sm, params):
+    self._car_sm = car_sm
+    self._params = params
+    self.instruction = None
+    self.context = None
+    self.valid = {'navInstruction': False, 'navLaneHintContext': False, 'carState': False}
+    self.alive = {'navInstruction': False}
+
+  def set_pair(self, instruction, context, alive: bool, car_valid: bool) -> None:
+    self.instruction = instruction
+    self.context = context
+    self.valid['navInstruction'] = instruction is not None and alive
+    self.valid['navLaneHintContext'] = context is not None and alive
+    self.alive['navInstruction'] = bool(alive)
+    self.valid['carState'] = car_valid
+
+  def __getitem__(self, key):
+    if key == 'navInstruction':
+      return self.instruction
+    if key == 'navLaneHintContext':
+      return self.context
+    if key == 'carState':
+      return self._car_sm['carState']
+    raise KeyError(key)
+
+
+class _RouteLoader:
+  def __init__(self):
+    self.key = None
+    self.points = []
+    self.cursor = 0
+    self.tracker = None
+    self.ready = False
+    self.last_read = 0
+
+  def reset(self) -> None:
+    self.key = None
+    self.points = []
+    self.cursor = 0
+    self.tracker = None
+    self.ready = False
+    self.last_read = 0
+
+  def observe(self, route_msg) -> None:
+    try:
+      coords = route_msg.coordinates
+      n = len(coords)
+    except (AttributeError, TypeError):
+      return
+    if n < 2:
+      return
+    first = (float(coords[0].longitude), float(coords[0].latitude))
+    last = (float(coords[-1].longitude), float(coords[-1].latitude))
+    key = (n, first, last)
+    if key != self.key:
+      self.key = key
+      self.points = []
+      self.cursor = 0
+      self.tracker = None
+      self.ready = False
+    if self.ready:
+      self.last_read = 0
+      return
+    end = min(n, self.cursor + ROUTE_CHUNK_PTS)
+    self.last_read = end - self.cursor
+    for i in range(self.cursor, end):
+      c = coords[i]
+      self.points.append((float(c.longitude), float(c.latitude)))
+    self.cursor = end
+    if self.cursor >= n:
+      self.tracker = RouteTracker(np.asarray(self.points, dtype=np.float64))
+      self.ready = True
+
+  def lateral_m(self, lon: float, lat: float) -> float | None:
+    if not self.ready or self.tracker is None:
+      return None
+    progress = self.tracker.project(lon, lat)
+    pose_lon, pose_lat, _ = self.tracker.pose(progress)
+    delta = local_meters([[lon, lat]], [pose_lon, pose_lat])[0]
+    return float(np.hypot(delta[0], delta[1]))
+
+
+class NavLaneChangeAdvisor(LaneChangeAdvisor):
+  def __init__(self, CP, params, *, nav_sm_factory=None):
     self._CP = CP
     self._params = _CachedParams(params)
-    self._advisor = None
-    self._phase = _IDLE
-    self._t = 0.0
-    self._t0 = 0.0
-    self._fire_t = 0.0
-    self._dir = LaneChangeDirection.none
-    self._hint_dir = 0
-    self._id = ''
-    self._done = collections.deque(maxlen=64)
-    self._abort_sent = False
-    self._last_nav_t = None
-    self._last_nav_d = None
-    self._last_nav_id = ''
-    self._nav_progress_ok = False
-    self._shadow_ids = set()
+    self._nav_sm_factory = nav_sm_factory
+    self._nav_sm = None
+    self._hint = None
+    self._view = None
+    self._prompted = collections.deque(maxlen=PROMPTED_MAX)
+    self._held_pair = None
+    self.reset(0.0)
 
-  def _get_advisor(self, sm) -> NavLaneAdvisor:
-    if self._advisor is None:
-      self._advisor = NavLaneAdvisor(params=self._params, sm=sm, auto_record=False)
-    else:
-      self._advisor._sm = sm
-      self._advisor._params = self._params
-    return self._advisor
+  def reset(self, now: float) -> None:
+    self._t_enable = float(now)
+    self._held_pair = None
+    self._first_seen = {}
+    self._fresh_since = None
+    self._fix_was_fresh = False
+    self._counted = []
+    self._last_pair_t = None
+    self._last_pair_id = ''
+    self._progress_ok = False
+    self._stability = AdjacentLaneStability()
+    self._route = _RouteLoader()
+    self._last_fix_mono = None
+    self._lateral = None
+    self._hint = None
+    self._evidence_logged = set()
 
-  def update(self, sm, model_v2, lane_change_state) -> LaneChangeRequest:
-    self._t += DT_MDL
-    try:
-      self._params.refresh(self._t)
-      return self._update(sm, model_v2, lane_change_state)
-    except Exception:
-      cloudlog.exception("nav_alc.update_failed")
-      if self._phase == _CHANGING or lane_change_state == LaneChangeState.laneChangeStarting:
-        self._phase = _IDLE
-        return LaneChangeRequest(abort=True)
-      self._phase = _IDLE
-      return NO_REQUEST
+  def on_prompt(self, proposal: LaneChangeProposal, now: float) -> None:
+    if proposal.maneuver_id:
+      self._prompted.append(proposal.maneuver_id)
 
-  def _update(self, sm, model_v2, lane_change_state) -> LaneChangeRequest:
-    if self._phase == _CHANGING:
-      return self._changing(sm, lane_change_state)
+  def evaluate(self, sm, model_v2, now: float) -> LaneChangeProposal:
+    self._params.refresh(now)
+    nav = self._nav()
+    nav.update(0)
+    self._update_fix(nav, now)
+    self._load_route(nav)
+    pair = self._consistent_pair(nav, now)
+    self._note_seen(pair)
+    self._note_pair(pair, now)
+    proposal = self._propose(sm, nav, model_v2, now, pair)
+    return proposal
 
-    if self._phase in (_SIGNALING, _REQUESTING):
-      if self._should_abort_or_cancel(sm, lane_change_state, changing=False):
-        self._phase = _IDLE
-        return NO_REQUEST
-      if self._t - self._fire_t >= AUTO_LC_START_TIMEOUT_S and lane_change_state != LaneChangeState.laneChangeStarting:
-        self._phase = _IDLE
-        return NO_REQUEST
-      if lane_change_state == LaneChangeState.laneChangeStarting:
-        self._phase = _CHANGING
-        return NO_REQUEST
-      if self._phase == _SIGNALING and self._t - self._t0 >= AUTO_LC_SIGNAL_S:
-        self._phase = _REQUESTING
-      if self._phase == _SIGNALING:
-        return LaneChangeRequest(self._dir, nudgeless=False)
-      nudgeless = adjacent_lane_available(model_v2, self._hint_dir)
-      return LaneChangeRequest(self._dir, nudgeless=nudgeless)
-
-    # IDLE
-    if lane_change_state == LaneChangeState.laneChangeStarting:
-      return NO_REQUEST
-    gate = self._gates(sm, model_v2, lane_change_state)
-    if not self._params.alc:
-      self._maybe_shadow(sm, model_v2, gate)
-      return NO_REQUEST
-    if not gate['ok']:
-      return NO_REQUEST
-    self._done.append(gate['maneuver_id'])
-    self._phase = _SIGNALING
-    self._t0 = self._t
-    self._fire_t = self._t
-    self._dir = _lc_direction(gate['direction'])
-    self._hint_dir = gate['direction']
-    self._id = gate['maneuver_id']
-    self._abort_sent = False
-    return LaneChangeRequest(self._dir, nudgeless=False)
-
-  def _changing(self, sm, lane_change_state) -> LaneChangeRequest:
-    if lane_change_state != LaneChangeState.laneChangeStarting:
-      self._phase = _IDLE
-      return NO_REQUEST
-    if self._should_abort_or_cancel(sm, lane_change_state, changing=True):
-      self._phase = _IDLE
-      return LaneChangeRequest(abort=True)
-    return NO_REQUEST
-
-  def _should_abort_or_cancel(self, sm, lane_change_state, *, changing: bool) -> bool:
-    if not self._params.alc:
-      return True
-    try:
-      cs = sm['carState']
-      cc = sm['carControl']
-    except (KeyError, TypeError, AttributeError):
-      return True
-    left = bool(getattr(cs, 'leftBlinker', False))
-    right = bool(getattr(cs, 'rightBlinker', False))
-    if changing:
-      opposite = (self._dir == LaneChangeDirection.left and right) or (self._dir == LaneChangeDirection.right and left)
-      if opposite:
-        return True
-    elif left or right:
-      return True
-    torque = float(getattr(cs, 'steeringTorque', 0.0) or 0.0)
-    pressed = bool(getattr(cs, 'steeringPressed', False))
-    # Same sign convention as desire_helper: left wants torque > 0.
-    opposite_torque = pressed and (
-      (self._dir == LaneChangeDirection.left and torque < 0) or
-      (self._dir == LaneChangeDirection.right and torque > 0)
-    )
-    if opposite_torque:
-      return True
-    if not bool(getattr(cc, 'enabled', False)) or not bool(getattr(cc, 'latActive', False)):
-      return True
-    blind = bool(getattr(cs, 'leftBlindspot', False)) if self._dir == LaneChangeDirection.left else bool(getattr(cs, 'rightBlindspot', False))
-    if changing and blind:
-      return True
-    if not changing:
-      # Id, stage, distance window, nav freshness.
-      gate = self._gates(sm, None, lane_change_state, check_lane=False, check_model=False)
-      if gate.get('maneuver_id') != self._id or gate.get('direction') != self._hint_dir:
-        return True
-      if not gate.get('stage_ok') or not gate.get('window_ok') or not gate.get('nav_ok'):
-        return True
-    return False
-
-  def _note_nav(self, sm, maneuver_id, distance) -> None:
-    updated = False
-    try:
-      updated = bool(sm.updated['navInstruction'])
-    except (KeyError, TypeError, AttributeError):
-      updated = False
-    if updated:
-      if self._last_nav_id == maneuver_id and self._last_nav_d is not None and distance is not None:
-        self._nav_progress_ok = distance < self._last_nav_d
+  def _nav(self):
+    if self._nav_sm is None:
+      if self._nav_sm_factory is not None:
+        self._nav_sm = self._nav_sm_factory()
       else:
-        self._nav_progress_ok = False
-      self._last_nav_t = self._t
-      self._last_nav_d = distance
-      self._last_nav_id = maneuver_id
-    if self._last_nav_t is None or (self._t - self._last_nav_t) > NAV_STALE_S:
-      self._nav_progress_ok = False
+        import openpilot.cereal.messaging as messaging
+        self._nav_sm = messaging.SubMaster(NAV_SERVICES)
+    return self._nav_sm
 
-  def _gates(self, sm, model_v2, lane_change_state, *, check_lane=True, check_model=True) -> dict:
-    fail = {'ok': False, 'reason': 'gate', 'direction': 0, 'maneuver_id': '', 'distance': None,
-            'stage_ok': False, 'window_ok': False, 'nav_ok': False}
-    if not bsm_available(self._CP):
-      fail['reason'] = 'bsm'
+  def _update_fix(self, nav, now: float) -> None:
+    source = fresh_gps_fix(nav, now, GPS_FRESH_S)
+    fresh = source is not None
+    if fresh and not self._fix_was_fresh:
+      self._fresh_since = now
+      self._counted = []
+      self._progress_ok = False
+      if self._route.tracker is not None:
+        self._route.tracker.progress = -np.inf
+    if not fresh:
+      self._fresh_since = None
+      self._counted = []
+      self._progress_ok = False
+    self._fix_was_fresh = fresh
+    self._fix_source = source
+
+  def _load_route(self, nav) -> None:
+    try:
+      if nav.valid['navRoute']:
+        self._route.observe(nav['navRoute'])
+    except (KeyError, TypeError, AttributeError):
+      return
+
+  def _consistent_pair(self, nav, now: float):
+    try:
+      if not (nav.valid['navInstruction'] and nav.valid['navLaneHintContext']):
+        return None
+      t_i = nav.logMonoTime['navInstruction'] * 1e-9
+      t_c = nav.logMonoTime['navLaneHintContext'] * 1e-9
+    except (KeyError, TypeError, AttributeError):
+      return None
+    if abs(t_i - t_c) > PAIR_MAX_SKEW_S:
+      return getattr(self, '_held_pair', None)
+    if now - t_i > NAV_STALE_S or t_i < self._t_enable:
+      return None
+    pair = (nav['navInstruction'], nav['navLaneHintContext'], t_i)
+    self._held_pair = pair
+    return pair
+
+  def _note_seen(self, pair) -> None:
+    if pair is None:
+      return
+    instruction, context, _t = pair
+    mid, dist = self._pair_target(instruction, context)
+    if mid and dist is not None and mid not in self._first_seen:
+      self._first_seen[mid] = dist
+
+  def _note_pair(self, pair, now: float) -> None:
+    if pair is None or self._fresh_since is None:
+      return
+    instruction, context, t_i = pair
+    if t_i < self._fresh_since + POST_FIX_GUARD_S or t_i < self._t_enable:
+      return
+    if self._last_pair_t is not None and t_i == self._last_pair_t:
+      self._progress_ok = self._progress_holds(now)
+      return
+    mid, dist = self._pair_target(instruction, context)
+    self._counted.append((t_i, mid, dist))
+    self._counted = self._counted[-2:]
+    self._last_pair_t = t_i
+    self._progress_ok = self._progress_holds(now)
+
+  def _progress_holds(self, now: float) -> bool:
+    if len(self._counted) < 2:
+      return False
+    (_t0, id0, d0), (t1, id1, d1) = self._counted
+    if not id0 or id0 != id1 or d0 is None or d1 is None:
+      return False
+    if not (d1 < d0):
+      return False
+    return (now - t1) <= NAV_STALE_S
+
+  def _pair_target(self, instruction, context):
+    try:
+      mans = list(getattr(instruction, 'allManeuvers', None) or [])
+      idx = select_lane_hint_index(mans) if mans else None
+      dist = float(mans[idx].distance) if idx is not None else None
+    except (TypeError, ValueError, IndexError, AttributeError):
+      dist = None
+    mid = str(getattr(context, 'maneuverId', '') or '')
+    return mid, dist
+
+  def _propose(self, sm, nav, model_v2, now, pair) -> LaneChangeProposal:
+    fail = LaneChangeProposal(reason='nav')
+    if pair is None:
       return fail
-    advisor = self._get_advisor(sm)
-    state = advisor.state()
-    fail['direction'] = int(state.direction)
-    fail['maneuver_id'] = state.maneuver_id
-    fail['distance'] = state.distance_m
-    if state.kind is not ManeuverKind.lane or state.stage != HintStage.large or state.direction == 0:
-      fail['reason'] = 'hint'
-      fail['stage_ok'] = state.stage == HintStage.large
-      return fail
-    fail['stage_ok'] = True
+    instruction, context, _t = pair
+    if self._view is None:
+      self._view = _NavView(sm, self._params)
+    car_valid = False
+    try:
+      car_valid = bool(sm.valid['carState'])
+    except (KeyError, TypeError, AttributeError):
+      car_valid = False
+    self._view.set_pair(instruction, context, True, car_valid)
+    if self._hint is None:
+      self._hint = NavLaneAdvisor(params=self._params, sm=self._view, auto_record=False)
+    else:
+      self._hint._sm = self._view
+      self._hint._params = self._params
+    state = self._hint.state()
+    mid = str(getattr(context, 'maneuverId', '') or '')
+    dist = state.distance_m
+    direction = int(state.direction)
+    base = {'direction': direction, 'maneuver_id': mid or state.maneuver_id, 'distance_m': dist}
 
     try:
-      instruction = sm['navInstruction']
       mans = list(getattr(instruction, 'allManeuvers', None) or [])
-    except (KeyError, TypeError, AttributeError):
-      fail['reason'] = 'nav'
-      return fail
+    except (TypeError, AttributeError):
+      mans = []
     idx = select_lane_hint_index(mans) if mans else None
     if idx is None:
-      fail['reason'] = 'target'
-      return fail
+      return LaneChangeProposal(reason='target', **base)
     target = mans[idx]
-    if not is_lane_change_maneuver(getattr(target, 'type', '')):
-      fail['reason'] = 'not_lane'
-      return fail
-    if maneuver_direction(getattr(target, 'type', ''), getattr(target, 'modifier', '')) != state.direction:
-      fail['reason'] = 'direction'
-      return fail
+    ttype = getattr(target, 'type', '')
+    tmod = getattr(target, 'modifier', '')
+    lane_dir = maneuver_direction(ttype, tmod)
+    turn_dir = turn_direction(ttype, tmod)
+    is_turn = state.kind is ManeuverKind.turn and turn_dir != 0
+    is_lane = state.kind is ManeuverKind.lane and lane_dir != 0
+
+    if is_turn:
+      if state.stage != HintStage.small or direction != turn_dir:
+        return LaneChangeProposal(reason='hint', **base)
+      if dist is None or not (TURN_WINDOW_NEAR_M < dist <= TURN_WINDOW_FAR_M):
+        return LaneChangeProposal(reason='window', **base)
+    elif is_lane:
+      if state.stage != HintStage.large or direction == 0:
+        return LaneChangeProposal(reason='hint', **base)
+    else:
+      return LaneChangeProposal(reason='hint', **base)
+
+    if is_lane:
+      if ttype not in AUTO_LC_TYPES or lane_dir != direction:
+        return LaneChangeProposal(reason='target', **base)
+    elif turn_dir != direction:
+      return LaneChangeProposal(reason='target', **base)
+
+    if not mid or mid != state.maneuver_id or not bool(getattr(context, 'hasManeuverLocation', False)):
+      return LaneChangeProposal(reason='context', **base)
+
+    if is_lane:
+      seg = float(getattr(context, 'motorwaySegmentLengthM', 0.0) or 0.0)
+      if not bool(getattr(context, 'isMotorway', False)) or seg < MIN_MOTORWAY_SEG_M:
+        return LaneChangeProposal(reason='motorway', **base)
 
     try:
-      if not sm.valid['navLaneHintContext']:
-        fail['reason'] = 'context'
-        return fail
-      ctx = sm['navLaneHintContext']
-    except (KeyError, TypeError, AttributeError):
-      fail['reason'] = 'context'
-      return fail
-    mid = str(getattr(ctx, 'maneuverId', '') or '')
-    if not mid or mid != state.maneuver_id:
-      fail['reason'] = 'id'
-      return fail
-    # The active id is added to the done set when the virtual blinker starts.
-    # Only a new fire is blocked by that set; an in-progress change keeps the id.
-    if self._phase == _IDLE and mid in self._done:
-      fail['reason'] = 'id'
-      return fail
-    if AUTO_LC_MOTORWAY_ONLY and not bool(getattr(ctx, 'isMotorway', False)):
-      fail['reason'] = 'motorway'
-      return fail
-
-    try:
-      cs = sm['carState']
-      v_ego = float(cs.vEgo)
+      v_ego = float(sm['carState'].vEgo)
     except (KeyError, TypeError, AttributeError, ValueError):
-      fail['reason'] = 'car'
-      return fail
-    window = max(AUTO_LC_MIN_REMAINING_M, v_ego * AUTO_LC_LEAD_TIME_S)
-    dist = state.distance_m
-    fail['window_ok'] = dist is not None and dist >= window
-    if not fail['window_ok']:
-      fail['reason'] = 'window'
-      return fail
+      return LaneChangeProposal(reason='speed', **base)
+    if is_lane and v_ego < MIN_SPEED_MS:
+      return LaneChangeProposal(reason='speed', **base)
+    if is_turn and v_ego < LANE_CHANGE_SPEED_MIN:
+      return LaneChangeProposal(reason='speed', **base)
 
-    self._note_nav(sm, mid, dist)
-    nav_fresh = self._last_nav_t is not None and (self._t - self._last_nav_t) <= NAV_STALE_S
-    fail['nav_ok'] = nav_fresh and self._nav_progress_ok
-    if not fail['nav_ok']:
-      fail['reason'] = 'nav_stale'
-      return fail
+    if is_lane:
+      window = max(100.0, v_ego * 8.0)
+      if dist is None or not (window <= dist <= 500.0):
+        return LaneChangeProposal(reason='window', **base)
 
-    if check_lane:
-      try:
-        cc = sm['carControl']
-      except (KeyError, TypeError, AttributeError):
-        fail['reason'] = 'control'
-        return fail
-      if not bool(getattr(cc, 'enabled', False)) or not bool(getattr(cc, 'latActive', False)):
-        fail['reason'] = 'lat'
-        return fail
-      if v_ego < LANE_CHANGE_SPEED_MIN:
-        fail['reason'] = 'speed'
-        return fail
-      if bool(getattr(cs, 'leftBlinker', False)) or bool(getattr(cs, 'rightBlinker', False)):
-        fail['reason'] = 'blinker'
-        return fail
-      if bool(getattr(cs, 'steeringPressed', False)) or bool(getattr(cs, 'brakePressed', False)) or bool(getattr(cs, 'standstill', False)):
-        fail['reason'] = 'driver'
-        return fail
-      blind = bool(getattr(cs, 'leftBlindspot', False)) if state.direction < 0 else bool(getattr(cs, 'rightBlindspot', False))
-      if blind:
-        fail['reason'] = 'blindspot'
-        return fail
-      if lane_change_state != LaneChangeState.off:
-        fail['reason'] = 'dh'
-        return fail
-      if check_model and not adjacent_lane_available(model_v2, state.direction):
-        fail['reason'] = 'lane'
-        return fail
+    if not self._progress_ok:
+      return LaneChangeProposal(reason='nav', **base)
+    if self._fresh_since is None:
+      return LaneChangeProposal(reason='gps', **base)
 
-    fail['ok'] = True
-    fail['reason'] = ''
-    return fail
+    lateral = self._route_lateral(nav, now)
+    if lateral is None or lateral > MAX_ROUTE_LATERAL_M:
+      return LaneChangeProposal(reason='route', **base)
 
-  def _maybe_shadow(self, sm, model_v2, gate: dict) -> None:
-    if not bsm_available(self._CP):
-      return
-    if not (self._params.get_bool('NavigationEnabled') and self._params.get_bool('NavLateralAssistEnabled')
-            and self._params.get('NavDestination') is not None):
-      return
-    mid = gate.get('maneuver_id') or ''
-    if not mid or mid in self._shadow_ids:
-      return
-    # Wait until the hint is a large lane maneuver so one log covers the decision.
-    # nav_stale on the first sample is transient: the progress gate needs two updates.
-    if gate.get('reason') in ('hint', 'nav', 'target', 'not_lane', 'bsm', 'id', 'nav_stale'):
-      return
-    self._shadow_ids.add(mid)
-    kind = 'shadow_fire' if gate.get('ok') else 'blocked'
-    dist = gate.get('distance')
-    v_kph = None
-    try:
-      v_kph = round(float(sm['carState'].vEgo) * 3.6)
-    except (KeyError, TypeError, AttributeError, ValueError):
-      v_kph = None
-    motorway = False
-    try:
-      motorway = bool(getattr(sm['navLaneHintContext'], 'isMotorway', False))
-    except (KeyError, TypeError, AttributeError):
-      motorway = False
-    lane_w = edge_gap = None
-    probs = None
-    try:
-      direction = int(gate.get('direction') or 0)
-      s = -1.0 if direction < 0 else 1.0
-      inner, outer, edge = (1, 0, 0) if direction < 0 else (2, 3, 1)
-      y_in = s * model_v2.laneLines[inner].y[ADJ_IDX]
-      y_out = s * model_v2.laneLines[outer].y[ADJ_IDX]
-      lane_w = round(y_out - y_in, 2)
-      edge_gap = round(s * model_v2.roadEdges[edge].y[ADJ_IDX] - y_out, 2)
-      probs = [round(float(model_v2.laneLineProbs[i]), 2) for i in range(4)]
-    except (AttributeError, IndexError, TypeError):
-      pass
-    cloudlog.event(
-      'nav_alc',
-      kind=kind,
-      reason=gate.get('reason') or '',
-      dir=int(gate.get('direction') or 0),
-      d_m=None if dist is None else int(round(float(dist) / 10.0) * 10),
-      v_kph=v_kph,
-      motorway=motorway,
-      lane_w=lane_w,
-      edge_gap=edge_gap,
-      probs=probs,
+    keep_ok = True
+    seen_min = TURN_FIRST_SEEN_MIN_M if is_turn else FIRST_SEEN_MIN_M
+    seen = self._first_seen.get(mid)
+    evidence = adjacent_lane_evidence(model_v2, direction)
+    stable = self._stability.update(evidence, direction, now)
+    if is_turn and already_in_turn_lane(model_v2, direction):
+      return LaneChangeProposal(reason='turn_lane', keep_ok=True, **base)
+    start_ok = (
+      keep_ok
+      and seen is not None and seen >= seen_min
+      and mid not in self._prompted
+      and evidence
+    )
+    reason = ''
+    if seen is None or seen < seen_min:
+      reason = 'seen'
+    elif mid in self._prompted:
+      reason = 'prompted'
+    elif not evidence:
+      reason = 'lane'
+    if start_ok and stable and mid not in self._evidence_logged:
+      self._evidence_logged.add(mid)
+      self._log_evidence(model_v2, direction, dist, v_ego)
+    return LaneChangeProposal(
+      direction=direction, maneuver_id=mid, distance_m=dist,
+      start_ok=start_ok, keep_ok=keep_ok, nudgeless_ok=stable and evidence, reason=reason,
     )
 
+  def _route_lateral(self, nav, now: float) -> float | None:
+    source = getattr(self, '_fix_source', None)
+    if source is None:
+      return None
+    try:
+      mono = nav.logMonoTime[source]
+      if mono != self._last_fix_mono:
+        fix = nav[source]
+        self._lateral = self._route.lateral_m(float(fix.longitude), float(fix.latitude))
+        self._last_fix_mono = mono
+    except (KeyError, TypeError, AttributeError, ValueError):
+      return None
+    return self._lateral
 
-def model_stub(lane_y=(-5.25, -1.75, 1.75, 5.25), edge_y=(-9.0, 9.0), probs=(0.9, 0.9, 0.9, 0.9), edge_std=(0.2, 0.2)):
-  """Synthetic modelV2 for tests. y > 0 is right."""
-  n = 33
-  lines = [SimpleNamespace(y=[y] * n) for y in lane_y]
-  edges = [SimpleNamespace(y=[y] * n) for y in edge_y]
-  return SimpleNamespace(
-    laneLines=lines,
-    laneLineProbs=list(probs),
-    roadEdges=edges,
-    roadEdgeStds=list(edge_std),
-  )
+  def _log_evidence(self, model_v2, direction, dist, v_ego) -> None:
+    try:
+      s = -1.0 if direction < 0 else 1.0
+      inner, outer, edge = (1, 0, 0) if direction < 0 else (2, 3, 1)
+      widths = []
+      gaps = []
+      for idx in ADJ_IDXS:
+        y_in = s * float(model_v2.laneLines[inner].y[idx])
+        y_out = s * float(model_v2.laneLines[outer].y[idx])
+        widths.append(y_out - y_in)
+        gaps.append(s * float(model_v2.roadEdges[edge].y[idx]) - y_out)
+      cloudlog.event(
+        'nav_alc_evidence',
+        outer_min=round(float(model_v2.laneLineProbs[outer]), 2),
+        width_min=round(min(widths), 2),
+        gap_min=round(min(gaps), 2),
+        d_m=None if dist is None else int(round(float(dist) / 10.0) * 10),
+        v_kph=int(round(v_ego * 3.6)),
+      )
+    except (AttributeError, IndexError, TypeError, ValueError):
+      return
+
+
+def create_advisor(CP, params):
+  return NavLaneChangeAdvisor(CP, params)
+
+
+_ = (DT_MDL, NO_PROPOSAL, SimpleNamespace)

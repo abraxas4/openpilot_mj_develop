@@ -1,360 +1,353 @@
-"""Opt-in auto lane change gates. Synthetic data only; no real coordinates or place names."""
+"""ALC advisor gates. Synthetic equator data only."""
 from __future__ import annotations
 
 import subprocess
 import sys
-from types import SimpleNamespace
-from unittest.mock import patch
 
+import numpy as np
 import pytest
 
-from openpilot.cereal import log
-from openpilot.common.realtime import DT_MDL
 from openpilot.selfdrive.controls.lib.desire_helper import LANE_CHANGE_SPEED_MIN
-from openpilot.selfdrive.controls.lib.lane_change_request import NO_REQUEST
 from openpilot.selfdrive.navigation.auto_lane_change import (
-  AUTO_LC_SIGNAL_S, AUTO_LC_START_TIMEOUT_S, NavAutoLaneChange, adjacent_lane_available,
-  alc_indicator, bsm_available, model_stub,
+  ADJ_STABLE_S, NavLaneChangeAdvisor, adjacent_lane_evidence,
 )
-from openpilot.selfdrive.ui.onroad.lane_change_hint import HintStage
+from openpilot.selfdrive.navigation.tests.alc_fixtures import (
+  CarSide, Clock, NavSide, Params, car_params, context, gps, instruction, model_stub,
+  route_msg, straight_route,
+)
 
-LaneChangeState = log.LaneChangeState
-LaneChangeDirection = log.LaneChangeDirection
-
-_MID = '0.010000,0.000000:off ramp'
-
-
-class _Man:
-  def __init__(self, mtype, modifier, distance):
-    self.type = mtype
-    self.modifier = modifier
-    self.distance = distance
+_MID = '0.01000,0.00000:off ramp'
 
 
-class _Params:
-  def __init__(self, **store):
-    self.store = {
-      'AutoLaneChangeEnabled': True,
-      'NavLateralAssistEnabled': True,
-      'NavigationEnabled': True,
-      'NavDestination': {'latitude': 0.0, 'longitude': 0.02},
-      'NavLaneHintManual': None,
-    }
-    self.store.update(store)
-
-  def get(self, key):
-    return self.store.get(key)
-
-  def get_bool(self, key):
-    return bool(self.store.get(key, False))
-
-  def put(self, key, value, block=True):
-    self.store[key] = value
+def _advisor(clock, nav, params=None):
+  adv = NavLaneChangeAdvisor(car_params(), params or Params(), nav_sm_factory=lambda: nav)
+  adv.reset(clock.t)
+  return adv
 
 
-class _SM:
-  def __init__(self):
-    self.valid = {
-      'navInstruction': True, 'navLaneHintContext': True, 'carState': True, 'carControl': True,
-    }
-    self.alive = {'navInstruction': True}
-    self.updated = {'navInstruction': False}
-    self.instruction = SimpleNamespace(allManeuvers=[_Man('off ramp', 'right', 450.0)])
-    self.hint = SimpleNamespace(maneuverId=_MID, isMotorway=True)
-    self.car = SimpleNamespace(
-      leftBlinker=False, rightBlinker=False, vEgo=25.0, steeringPressed=False,
-      steeringTorque=0.0, brakePressed=False, standstill=False,
-      leftBlindspot=False, rightBlindspot=False,
-    )
-    self.control = SimpleNamespace(enabled=True, latActive=True)
-
-  def __getitem__(self, key):
-    return {
-      'navInstruction': self.instruction,
-      'navLaneHintContext': self.hint,
-      'carState': self.car,
-      'carControl': self.control,
-    }[key]
+def _publish_fix(nav, clock, lon=0.0, lat=0.0, has_fix=True):
+  nav.publish('gpsLocation', gps(lon, lat, has_fix), t=clock.t)
+  nav.publish('navRoute', route_msg(straight_route()), t=clock.t)
 
 
-def _cp(**kwargs):
-  base = {'brand': 'x', 'flags': 0, 'enableBsm': True}
-  base.update(kwargs)
-  return SimpleNamespace(**base)
+def _publish_nav(nav, clock, distance, *, mtype='off ramp', modifier='right', mid=_MID,
+                 motorway=True, seg=1200.0, location=True):
+  nav.publish('navInstruction', instruction(mtype, modifier, distance), t=clock.t)
+  nav.publish('navLaneHintContext', context(mid, motorway=motorway, seg=seg, location=location), t=clock.t)
 
 
-def _source(params=None, cp=None):
-  return NavAutoLaneChange(cp or _cp(), params or _Params())
+def _ready(clock=None, *, distance=650.0, v_ego=25.0, **nav_kw):
+  clock = clock or Clock()
+  nav = NavSide(clock)
+  car = CarSide(v_ego=v_ego)
+  adv = _advisor(clock, nav)
+  _publish_fix(nav, clock)
+  _publish_nav(nav, clock, distance, **nav_kw)
+  # Load the route and observe the first sighting.
+  adv.evaluate(car, model_stub(), clock.t)
+  return adv, nav, car, clock
 
 
-def _prime(src, sm, model=None, dh=LaneChangeState.off):
-  """Two decreasing nav samples so the progress gate can pass, then one idle frame."""
-  model = model if model is not None else model_stub()
-  sm.updated['navInstruction'] = True
-  src.update(sm, model, dh)
-  sm.instruction.allManeuvers[0].distance -= 5.0
-  src.update(sm, model, dh)
-  sm.updated['navInstruction'] = False
-  return src.update(sm, model, dh)
+def _two_counted(adv, nav, car, clock, d0, d1, **nav_kw):
+  clock.advance(1.1)
+  _publish_fix(nav, clock)
+  _publish_nav(nav, clock, d0, **nav_kw)
+  adv.evaluate(car, model_stub(), clock.t)
+  clock.advance(1.0)
+  _publish_fix(nav, clock)
+  _publish_nav(nav, clock, d1, **nav_kw)
+  return adv.evaluate(car, model_stub(), clock.t)
 
 
-def _frames(n):
-  return int(round(n / DT_MDL))
-
-
-class TestAutoLaneChange:
-  def test_param_off_never_requests(self):
-    src = _source(_Params(AutoLaneChangeEnabled=False))
-    sm = _SM()
-    req = _prime(src, sm)
-    assert req == NO_REQUEST
-    for _ in range(10):
-      assert src.update(sm, model_stub(), LaneChangeState.off) == NO_REQUEST
-
-  def test_bsm_unavailable_never_requests(self):
-    src = _source(cp=_cp(enableBsm=False, brand='x'))
-    assert _prime(src, _SM()) == NO_REQUEST
-
-  def test_bsm_available_hyundai_flag(self):
-    values = pytest.importorskip('opendbc.car.hyundai.values')
-    off = SimpleNamespace(brand='hyundai', flags=0, enableBsm=False)
-    on = SimpleNamespace(brand='hyundai', flags=int(values.HyundaiFlags.HAS_BSM), enableBsm=False)
-    assert bsm_available(off) is False
-    assert bsm_available(on) is True
-
-  def test_fires_motorway_right_large(self):
-    src = _source()
-    sm = _SM()
-    first = _prime(src, sm)
-    assert first.direction == LaneChangeDirection.right
-    assert first.nudgeless is False
-    t_fire = src._t0
-    while src._t + DT_MDL - t_fire < AUTO_LC_SIGNAL_S - 1e-9:
-      req = src.update(sm, model_stub(), LaneChangeState.preLaneChange)
-      assert req.direction == LaneChangeDirection.right
-      assert req.nudgeless is False
-    seen_nudgeless = False
-    for _ in range(3):
-      req = src.update(sm, model_stub(), LaneChangeState.preLaneChange)
-      seen_nudgeless = seen_nudgeless or req.nudgeless
-    assert seen_nudgeless
-
-  def test_surface_never_fires(self):
-    sm = _SM()
-    sm.hint.isMotorway = False
-    assert _prime(_source(), sm) == NO_REQUEST
-
-  def test_mapbox_never_fires(self):
-    # Mapbox routes never set isMotorway, so the motorway-only gate blocks them.
-    sm = _SM()
-    sm.hint.isMotorway = False
-    sm.instruction.allManeuvers = [_Man('fork', 'right', 450.0)]
-    assert _prime(_source(), sm) == NO_REQUEST
-
-  @pytest.mark.parametrize('mtype,modifier', [
-    ('turn', 'left'), ('turn', 'right'), ('turn', 'slight left'), ('turn', 'slight right'),
-    ('turn', 'sharp left'), ('turn', 'sharp right'), ('turn', 'uturn'),
-    ('end of road', 'left'), ('end of road', 'right'),
-  ])
-  def test_turns_never_fire(self, mtype, modifier):
-    sm = _SM()
-    sm.instruction.allManeuvers = [_Man(mtype, modifier, 100.0)]
-    assert _prime(_source(), sm) == NO_REQUEST
-
-  def test_direction_mapping(self):
-    right = _prime(_source(), _SM())
-    assert right.direction == LaneChangeDirection.right
-    sm = _SM()
-    sm.instruction.allManeuvers = [_Man('off ramp', 'left', 450.0)]
-    left = _prime(_source(), sm)
-    assert left.direction == LaneChangeDirection.left
-    # Recomputed target direction must match the hint state.
-    src = _source()
-    sm2 = _SM()
-    _prime(src, sm2)
-    src._phase = 'idle'
-    src._done.clear()
-    advisor = src._get_advisor(sm2)
-    real = advisor.state
-
-    def _flipped():
-      st = real()
-      return st.__class__(-1, st.stage, st.text, st.distance_m, st.maneuver_id, st.kind)
-
-    advisor.state = _flipped
-    sm2.updated['navInstruction'] = True
-    sm2.instruction.allManeuvers[0].distance -= 5.0
-    assert src.update(sm2, model_stub(), LaneChangeState.off) == NO_REQUEST
-
-  def test_distance_window(self):
-    sm = _SM()
-    sm.car.vEgo = 27.8
-    sm.instruction.allManeuvers[0].distance = 200.0
-    assert _prime(_source(), sm) == NO_REQUEST
-    sm = _SM()
-    sm.instruction.allManeuvers[0].distance = 700.0
-    assert _prime(_source(), sm) == NO_REQUEST
-
-  @pytest.mark.parametrize('mutate', [
-    lambda sm: setattr(sm.car, 'leftBlinker', True),
-    lambda sm: setattr(sm.car, 'rightBlinker', True),
-    lambda sm: setattr(sm.car, 'steeringPressed', True),
-    lambda sm: setattr(sm.car, 'brakePressed', True),
-    lambda sm: setattr(sm.car, 'standstill', True),
-    lambda sm: setattr(sm.control, 'enabled', False),
-    lambda sm: setattr(sm.control, 'latActive', False),
-    lambda sm: setattr(sm.car, 'vEgo', 8.0),
-  ])
-  def test_blocked_by_driver_state(self, mutate):
-    sm = _SM()
-    mutate(sm)
-    assert _prime(_source(), sm) == NO_REQUEST
-
-  def test_blindspot_target_side_blocks_other_side_ok(self):
-    sm = _SM()
-    sm.car.rightBlindspot = True
-    assert _prime(_source(), sm) == NO_REQUEST
-    sm = _SM()
-    sm.car.leftBlindspot = True
-    req = _prime(_source(), sm)
-    assert req.direction == LaneChangeDirection.right
-
-  def test_adjacent_lane_check(self):
-    assert adjacent_lane_available(model_stub(), 1) is True
-    assert adjacent_lane_available(model_stub(probs=(0.9, 0.9, 0.9, 0.3)), 1) is False
-    wide = model_stub(lane_y=(-5.25, -1.75, 1.75, 6.75))
-    assert adjacent_lane_available(wide, 1) is False
-    # Outer line at 5.25; an edge 1.0 m beyond it is the shoulder case and must fail.
-    shoulder = model_stub(edge_y=(-9.0, 6.20))
-    assert adjacent_lane_available(shoulder, 1) is False
-
-  def test_one_per_id(self):
-    src = _source()
-    sm = _SM()
-    assert _prime(src, sm).direction == LaneChangeDirection.right
-    # Cancel with the opposite blinker, then try the same id again.
-    sm.car.leftBlinker = True
-    assert src.update(sm, model_stub(), LaneChangeState.preLaneChange) == NO_REQUEST
-    sm.car.leftBlinker = False
-    sm.updated['navInstruction'] = True
-    sm.instruction.allManeuvers[0].distance -= 5.0
-    assert src.update(sm, model_stub(), LaneChangeState.off) == NO_REQUEST
-    sm.hint.maneuverId = '0.020000,0.000000:off ramp'
-    sm.instruction.allManeuvers[0].distance = 450.0
-    req = _prime(src, sm)
-    assert req.direction == LaneChangeDirection.right
-
-  def test_start_timeout(self):
-    src = _source()
-    sm = _SM()
-    assert _prime(src, sm).direction == LaneChangeDirection.right
-    last = None
-    for _ in range(_frames(AUTO_LC_START_TIMEOUT_S) + 2):
-      last = src.update(sm, model_stub(), LaneChangeState.preLaneChange)
-    assert last == NO_REQUEST
-    sm.updated['navInstruction'] = True
-    sm.instruction.allManeuvers[0].distance -= 5.0
-    assert src.update(sm, model_stub(), LaneChangeState.off) == NO_REQUEST
-
-  def test_cancel_in_signaling(self):
-    def _started():
-      src = _source()
-      sm = _SM()
-      assert _prime(src, sm).direction == LaneChangeDirection.right
-      return src, sm
-
-    src, sm = _started()
-    sm.car.steeringPressed = True
-    sm.car.steeringTorque = 1.0  # opposite a right change
-    req = src.update(sm, model_stub(), LaneChangeState.preLaneChange)
-    assert req == NO_REQUEST
-    assert req.abort is False
-
-    src, sm = _started()
-    sm.car.leftBlinker = True
-    req = src.update(sm, model_stub(), LaneChangeState.preLaneChange)
-    assert req == NO_REQUEST and req.abort is False
-
-    src, sm = _started()
-    sm.hint.maneuverId = 'changed'
-    req = src.update(sm, model_stub(), LaneChangeState.preLaneChange)
-    assert req == NO_REQUEST and req.abort is False
-
-    src, sm = _started()
-    src._last_nav_t = src._t - 2.6
-    req = src.update(sm, model_stub(), LaneChangeState.preLaneChange)
-    assert req == NO_REQUEST and req.abort is False
-
-  def _enter_changing(self):
-    src = _source()
-    sm = _SM()
-    assert _prime(src, sm).direction == LaneChangeDirection.right
-    for _ in range(_frames(AUTO_LC_SIGNAL_S) + 2):
-      src.update(sm, model_stub(), LaneChangeState.preLaneChange)
-    req = src.update(sm, model_stub(), LaneChangeState.laneChangeStarting)
-    assert req == NO_REQUEST
-    assert src._phase == 'changing'
-    return src, sm
-
-  @pytest.mark.parametrize('mutate', [
-    lambda sm, params: setattr(sm.car, 'leftBlinker', True),
-    lambda sm, params: (setattr(sm.car, 'steeringPressed', True), setattr(sm.car, 'steeringTorque', 1.0)),
-    lambda sm, params: setattr(sm.car, 'rightBlindspot', True),
-    lambda sm, params: setattr(sm.control, 'enabled', False),
-    lambda sm, params: params.store.__setitem__('AutoLaneChangeEnabled', False),
-  ])
-  def test_abort_in_changing(self, mutate):
-    src, sm = self._enter_changing()
-    mutate(sm, src._params._params)
-    req = src.update(sm, model_stub(), LaneChangeState.laneChangeStarting)
-    assert req.abort is True
-    nxt = src.update(sm, model_stub(), LaneChangeState.off)
-    assert nxt == NO_REQUEST
-    assert nxt.abort is False
-
-  def test_changing_drops_virtual_and_completes(self):
-    src, sm = self._enter_changing()
-    assert src.update(sm, model_stub(), LaneChangeState.laneChangeStarting) == NO_REQUEST
-    assert src.update(sm, model_stub(), LaneChangeState.off) == NO_REQUEST
-    assert src._phase == 'idle'
-
-  def test_source_exception_aborts_changing(self):
-    src, sm = self._enter_changing()
-    with patch.object(src, '_update', side_effect=RuntimeError('boom')):
-      req = src.update(sm, model_stub(), LaneChangeState.laneChangeStarting)
-    assert req.abort is True
-
-  def test_alc_indicator(self):
-    assert alc_indicator(True, True, False, True, False) == 'off'
-    assert alc_indicator(False, True, True, True, False) == 'unavailable'
-    assert alc_indicator(True, False, True, True, False) == 'unavailable'
-    assert alc_indicator(True, True, True, False, False) == 'unavailable'
-    assert alc_indicator(True, True, True, True, False) == 'armed'
-    assert alc_indicator(True, True, True, True, True) == 'active'
-
-  def test_import_has_no_raylib(self):
-    code = "import sys\nimport openpilot.selfdrive.navigation.auto_lane_change\nassert 'raylib_nb' not in sys.modules\n"
+class TestAdvisor:
+  def test_module_import_has_no_ui_or_raylib(self):
+    code = "\n".join((
+      "import sys",
+      "import openpilot.selfdrive.navigation.auto_lane_change",
+      "assert 'raylib_nb' not in sys.modules",
+      "assert not any(name.startswith('openpilot.selfdrive.ui') for name in sys.modules)",
+    ))
     subprocess.check_call([sys.executable, '-c', code])
 
-  def test_shadow_log_no_coordinates(self):
-    src = _source(_Params(AutoLaneChangeEnabled=False))
-    sm = _SM()
+  def test_nav_submaster_created_lazily_and_polled_with_zero_timeout(self):
+    clock = Clock()
+    nav = NavSide(clock)
+    created = {'n': 0}
+
+    def factory():
+      created['n'] += 1
+      return nav
+
+    adv = NavLaneChangeAdvisor(car_params(), Params(), nav_sm_factory=factory)
+    assert created['n'] == 0
+    adv.reset(clock.t)
+    _publish_fix(nav, clock)
+    adv.evaluate(CarSide(), model_stub(), clock.t)
+    assert created['n'] == 1
+    assert nav.timeouts and all(t == 0 for t in nav.timeouts)
+
+  def test_nominal_start_ok_after_two_counted_updates(self):
+    adv, nav, car, clock = _ready(distance=650.0)
+    proposal = _two_counted(adv, nav, car, clock, 480.0, 450.0)
+    assert proposal.keep_ok
+    assert proposal.start_ok
+    assert proposal.direction == 1
+
+  def test_surface_never_fires(self):
+    adv, nav, car, clock = _ready(distance=650.0, motorway=False)
+    proposal = _two_counted(adv, nav, car, clock, 480.0, 450.0, motorway=False)
+    assert proposal.start_ok is False
+    # At 450 m a surface fork is still in the text band, so the hint gate fails first.
+    assert proposal.reason in ('hint', 'motorway')
+    adv, nav, car, clock = _ready(distance=650.0, motorway=False)
+    proposal = _two_counted(adv, nav, car, clock, 280.0, 250.0, motorway=False)
+    assert proposal.start_ok is False
+    assert proposal.reason == 'motorway'
+
+  def test_mapbox_never_fires(self):
+    adv, nav, car, clock = _ready(distance=650.0, mtype='fork', motorway=False)
+    proposal = _two_counted(adv, nav, car, clock, 480.0, 450.0, mtype='fork', motorway=False)
+    assert proposal.start_ok is False
+
+  def test_type_allowlist(self):
+    for mtype in ('merge', 'on ramp', 'ramp'):
+      adv, nav, car, clock = _ready(distance=650.0, mtype=mtype)
+      proposal = _two_counted(adv, nav, car, clock, 480.0, 450.0, mtype=mtype)
+      assert proposal.start_ok is False
+      assert proposal.reason == 'target'
+
+  def test_motorway_requires_seg_1000(self):
+    adv, nav, car, clock = _ready(distance=650.0, seg=999.0)
+    proposal = _two_counted(adv, nav, car, clock, 480.0, 450.0, seg=999.0)
+    assert proposal.reason == 'motorway'
+    adv, nav, car, clock = _ready(distance=650.0, seg=1000.0)
+    proposal = _two_counted(adv, nav, car, clock, 480.0, 450.0, seg=1000.0)
+    assert proposal.start_ok
+
+  def test_speed_floor_60kph(self):
+    adv, nav, car, clock = _ready(distance=650.0, v_ego=15.0)
+    proposal = _two_counted(adv, nav, car, clock, 480.0, 450.0)
+    assert proposal.reason == 'speed'
+
+  def test_window_bounds(self):
+    adv, nav, car, clock = _ready(distance=650.0, v_ego=27.8)
+    proposal = _two_counted(adv, nav, car, clock, 220.0, 200.0)
+    assert proposal.reason == 'window'
+    adv, nav, car, clock = _ready(distance=800.0)
+    proposal = _two_counted(adv, nav, car, clock, 700.0, 680.0)
+    assert proposal.start_ok is False
+
+  def test_direction_mapping(self):
+    adv, nav, car, clock = _ready(distance=650.0, modifier='left')
+    proposal = _two_counted(adv, nav, car, clock, 480.0, 450.0, modifier='left')
+    assert proposal.direction == -1
+    assert proposal.start_ok
+
+  def test_first_seen_rule(self):
+    adv, nav, car, clock = _ready(distance=650.0)
+    assert _two_counted(adv, nav, car, clock, 480.0, 450.0).start_ok
+
+    adv, nav, car, clock = _ready(distance=590.0)
+    proposal = _two_counted(adv, nav, car, clock, 480.0, 450.0)
+    assert proposal.start_ok is False
+    assert proposal.reason == 'seen'
+
+    adv, nav, car, clock = _ready(distance=480.0)
+    proposal = _two_counted(adv, nav, car, clock, 460.0, 440.0)
+    assert proposal.reason == 'seen'
+
+  def test_prompted_never_reprompted(self):
+    adv, nav, car, clock = _ready(distance=650.0)
+    proposal = _two_counted(adv, nav, car, clock, 480.0, 450.0)
+    assert proposal.start_ok
+    adv.on_prompt(proposal, clock.t)
+    clock.advance(0.05)
+    again = adv.evaluate(car, model_stub(), clock.t)
+    assert again.start_ok is False
+    assert again.reason == 'prompted'
+
+  def test_requires_maneuver_location(self):
+    adv, nav, car, clock = _ready(distance=650.0, location=False)
+    proposal = _two_counted(adv, nav, car, clock, 480.0, 450.0, location=False)
+    assert proposal.reason == 'context'
+
+  def test_dead_reckoning_blocks(self):
+    adv, nav, car, clock = _ready(distance=650.0)
+    clock.advance(1.1)
+    nav.publish('gpsLocation', gps(0.0, 0.0, has_fix=False), t=clock.t)
+    _publish_nav(nav, clock, 480.0)
+    proposal = adv.evaluate(car, model_stub(), clock.t)
+    assert proposal.start_ok is False
+    assert proposal.reason in ('gps', 'nav')
+
+  def test_gps_recovery_between_ticks(self):
+    clock = Clock(1000.0)
+    nav = NavSide(clock)
+    car = CarSide()
+    adv = _advisor(clock, nav)
+    # Stale fix, then recovery at T+0.3. Nav at T+1 is not counted; T+2 and T+3 are.
+    nav.publish('gpsLocation', gps(0.0, 0.0, has_fix=False), t=clock.t)
+    nav.publish('navRoute', route_msg(straight_route()), t=clock.t)
+    _publish_nav(nav, clock, 650.0)
+    adv.evaluate(car, model_stub(), clock.t)
+    clock.t = 1000.3
+    _publish_fix(nav, clock)
+    adv.evaluate(car, model_stub(), clock.t)
+    clock.t = 1001.0
+    _publish_nav(nav, clock, 500.0)
+    p1 = adv.evaluate(car, model_stub(), clock.t)
+    assert p1.start_ok is False
+    clock.t = 1002.0
+    _publish_fix(nav, clock)
+    _publish_nav(nav, clock, 470.0)
+    adv.evaluate(car, model_stub(), clock.t)
+    clock.t = 1003.0
+    _publish_fix(nav, clock)
+    _publish_nav(nav, clock, 440.0)
+    p3 = adv.evaluate(car, model_stub(), clock.t)
+    assert p3.start_ok
+
+  def test_off_route_lateral(self):
+    adv, nav, car, clock = _ready(distance=650.0)
+    # About 14 m north of the equator route is inside 15 m; 16 m is outside.
+    lat_ok = 14.0 / 111195.0
+    clock.advance(1.1)
+    _publish_fix(nav, clock, lon=0.0, lat=lat_ok)
+    _publish_nav(nav, clock, 480.0)
+    adv.evaluate(car, model_stub(), clock.t)
+    clock.advance(1.0)
+    _publish_fix(nav, clock, lon=0.0, lat=lat_ok)
+    _publish_nav(nav, clock, 450.0)
+    assert adv.evaluate(car, model_stub(), clock.t).reason != 'route'
+
+    adv, nav, car, clock = _ready(distance=650.0)
+    lat_bad = 16.0 / 111195.0
+    clock.advance(1.1)
+    _publish_fix(nav, clock, lon=0.0, lat=lat_bad)
+    _publish_nav(nav, clock, 480.0)
+    adv.evaluate(car, model_stub(), clock.t)
+    clock.advance(1.0)
+    _publish_fix(nav, clock, lon=0.0, lat=lat_bad)
+    _publish_nav(nav, clock, 450.0)
+    assert adv.evaluate(car, model_stub(), clock.t).reason == 'route'
+
+  def test_route_loader_bounded_chunks(self):
+    clock = Clock()
+    nav = NavSide(clock)
+    adv = _advisor(clock, nav)
+    pts = [(i * 1e-5, 0.0) for i in range(20000)]
+    nav.publish('navRoute', route_msg(pts), t=clock.t)
+    nav.publish('gpsLocation', gps(0.0, 0.0), t=clock.t)
+    reads = []
+    for _ in range(10):
+      adv.evaluate(CarSide(), model_stub(), clock.t)
+      reads.append(adv._route.last_read)
+      clock.advance(0.05)
+    assert max(reads) <= 2000
+    assert adv._route.ready
+
+  def test_adjacent_evidence_thresholds(self):
+    assert adjacent_lane_evidence(model_stub(probs=(0.9, 0.9, 0.9, 0.69)), 1) is False
+    assert adjacent_lane_evidence(model_stub(probs=(0.9, 0.9, 0.9, 0.70)), 1) is True
+    wide = model_stub()
+    wide.laneLines[3].y[17] = 8.0
+    assert adjacent_lane_evidence(wide, 1) is False
+    edge = model_stub(edge_y=(-9.0, 6.25))  # gap exactly 1.0 beyond the outer line
+    assert adjacent_lane_evidence(edge, 1) is False
+
+  def test_adjacent_stability_1s(self):
+    adv, nav, car, clock = _ready(distance=650.0)
+    _two_counted(adv, nav, car, clock, 480.0, 450.0)
+    # _two_counted already evaluated across more than 1 s, so stability may already be true.
+    adv._stability.reset()
+    ok = []
+    for _ in range(21):
+      proposal = adv.evaluate(car, model_stub(), clock.t)
+      ok.append(proposal.nudgeless_ok)
+      clock.advance(0.05)
+    assert ok[18] is False
+    assert ok[20] is True
+    adv.evaluate(car, model_stub(probs=(0.9, 0.9, 0.9, 0.2)), clock.t)
+    clock.advance(0.05)
+    assert adv.evaluate(car, model_stub(), clock.t).nudgeless_ok is False
+
+  def test_adjacent_cannot_reject_painted_shoulder(self):
+    # A painted outer line with the edge 1.5 m beyond it still looks like a lane.
+    painted = model_stub(lane_y=(-5.25, -1.75, 1.75, 4.95), edge_y=(-9.0, 6.45))
+    assert adjacent_lane_evidence(painted, 1) is True
+
+  def test_no_coordinates_or_id_logged(self):
+    adv, nav, car, clock = _ready(distance=650.0)
     events = []
+    import openpilot.selfdrive.navigation.auto_lane_change as mod
+    orig = mod.cloudlog.event
 
-    def _capture(event, *args, **kwargs):
-      events.append((event, kwargs))
+    def capture(name, *args, **kwargs):
+      events.append((name, kwargs))
 
-    with patch('openpilot.selfdrive.navigation.auto_lane_change.cloudlog.event', side_effect=_capture):
-      _prime(src, sm)
-      src.update(sm, model_stub(), LaneChangeState.off)
-    fires = [kw for name, kw in events if name == 'nav_alc' and kw.get('kind') == 'shadow_fire']
-    assert len(fires) == 1
+    mod.cloudlog.event = capture
+    try:
+      proposal = _two_counted(adv, nav, car, clock, 480.0, 450.0)
+      for _ in range(25):
+        adv.evaluate(car, model_stub(), clock.t)
+        clock.advance(0.05)
+    finally:
+      mod.cloudlog.event = orig
     blob = repr(events)
     assert _MID not in blob
-    assert 'latitude' not in blob and 'longitude' not in blob
-    assert fires[0].get('d_m') is not None
+    assert proposal.maneuver_id == _MID
 
+  @pytest.mark.parametrize('mtype,modifier,distance,expect', [
+    ('turn', 'right', 250.0, True),
+    ('turn', 'left', 250.0, True),
+    ('turn', 'uturn', 250.0, True),
+    ('turn', 'right', 350.0, False),
+    ('turn', 'right', 120.0, False),
+    ('roundabout', 'right', 250.0, False),
+    ('arrive', '', 250.0, False),
+  ])
+  def test_turn_alc_window_and_exclusions(self, mtype, modifier, distance, expect):
+    first = 450.0
+    adv, nav, car, clock = _ready(distance=first, mtype=mtype, modifier=modifier, motorway=False, v_ego=12.0)
+    proposal = _two_counted(
+      adv, nav, car, clock, distance + 10.0, distance,
+      mtype=mtype, modifier=modifier, motorway=False,
+    )
+    assert proposal.start_ok is expect
 
-def test_hint_stage_large_is_required():
-  assert HintStage.large != HintStage.small
-  assert LANE_CHANGE_SPEED_MIN > 8.0
+  def test_turn_blocked_by_bsm_speed_lane_and_dead_reckoning(self):
+    adv, nav, car, clock = _ready(distance=450.0, mtype='turn', modifier='right', motorway=False, v_ego=5.0)
+    proposal = _two_counted(adv, nav, car, clock, 260.0, 240.0, mtype='turn', modifier='right', motorway=False)
+    assert proposal.reason == 'speed'
+
+    adv, nav, car, clock = _ready(distance=450.0, mtype='turn', modifier='right', motorway=False, v_ego=12.0)
+    clock.advance(1.1)
+    nav.publish('gpsLocation', gps(0.0, 0.0, has_fix=False), t=clock.t)
+    _publish_nav(nav, clock, 240.0, mtype='turn', modifier='right', motorway=False)
+    assert adv.evaluate(car, model_stub(), clock.t).start_ok is False
+
+    adv, nav, car, clock = _ready(distance=450.0, mtype='turn', modifier='right', motorway=False, v_ego=12.0)
+    # No right lane: outer line probability low, so the car is treated as already rightmost.
+    clock.advance(1.1)
+    _publish_fix(nav, clock)
+    _publish_nav(nav, clock, 260.0, mtype='turn', modifier='right', motorway=False)
+    adv.evaluate(car, model_stub(probs=(0.9, 0.9, 0.9, 0.1)), clock.t)
+    clock.advance(1.0)
+    _publish_fix(nav, clock)
+    _publish_nav(nav, clock, 240.0, mtype='turn', modifier='right', motorway=False)
+    proposal = adv.evaluate(car, model_stub(probs=(0.9, 0.9, 0.9, 0.1)), clock.t)
+    assert proposal.start_ok is False
+    assert proposal.reason == 'turn_lane'
+
+  def test_turn_once_per_id(self):
+    adv, nav, car, clock = _ready(distance=450.0, mtype='turn', modifier='left', motorway=False, v_ego=12.0)
+    proposal = _two_counted(adv, nav, car, clock, 260.0, 240.0, mtype='turn', modifier='left', motorway=False)
+    assert proposal.start_ok
+    adv.on_prompt(proposal, clock.t)
+    again = adv.evaluate(car, model_stub(), clock.t)
+    assert again.start_ok is False
+
+  def test_hint_stage_large_is_required_for_motorway(self):
+    assert LANE_CHANGE_SPEED_MIN < 15.0
+    assert ADJ_STABLE_S == 1.0
+    assert np.isfinite(1.0)

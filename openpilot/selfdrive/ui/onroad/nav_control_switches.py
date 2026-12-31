@@ -2,7 +2,7 @@
 
 GEN  -> NavigationEnabled (starts/stops navd+mapsd; route, guidance, map)
 USE  -> NavLateralAssistEnabled (gates on-screen lane-change hint; never steers)
-ALC  -> AutoLaneChangeEnabled (nav lane-maneuver hint acts as virtual blinker; default/boot OFF)
+ALC  -> AutoLaneChangeEnabled (virtual blinker; car starts the change itself when gated; default/boot OFF)
 """
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import raylib_nb as rl
 
 from openpilot.cereal import log
 from openpilot.common.params import Params
-from openpilot.selfdrive.navigation.auto_lane_change import alc_indicator, bsm_available
+from openpilot.selfdrive.controls.lib.auto_lane_change_controller import alc_indicator, bsm_available
 from openpilot.selfdrive.ui import UI_BORDER_SIZE
 from openpilot.selfdrive.ui.onroad.nav_destination_button import BTN_SIZE, MARGIN
 from openpilot.selfdrive.ui.ui_state import ui_state
