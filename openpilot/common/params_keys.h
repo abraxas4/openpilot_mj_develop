@@ -97,7 +97,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"NavDestination", {CLEAR_ON_MANAGER_START | CLEAR_ON_OFFROAD_TRANSITION, JSON}},
     {"NavFavorites", {PERSISTENT, JSON}},
     {"NavLateralAssistEnabled", {PERSISTENT, BOOL, "1"}},  // USE: on-screen lane-hint guidance on/off
-    {"NavLaneHintManual", {PERSISTENT | DONT_LOG, JSON}},  // manual fork supplements; see lane_hint_manual.py
+    {"NavLaneHintManual", {PERSISTENT | DONT_LOG, JSON}},  // manual fork supplements; see nav_assist/hint/manual.py
     // ALC: nav exit/fork/turn hint raises a virtual blinker; the car starts the change itself when all gates pass (no real lamps). Default/boot OFF.
     {"AutoLaneChangeEnabled", {CLEAR_ON_MANAGER_START, BOOL, "0"}},
     {"NavTurnAssistEnabled", {PERSISTENT, BOOL, "1"}},  // nav turn/ramp steering assist; default ON

@@ -11,7 +11,7 @@ Line counts in reviews use both commits. `915bb5f9a` already contains this fork'
 
 ## Hook sites
 
-Every production hook line outside this package contains the text `nav_assist`.
+Every production hook line outside this package contains the text `nav_assist`, except the cereal schema, `cereal/services.py`, and `common/params_keys.h`. Those three files contain no `nav_assist` string, so `git grep nav_assist` does not list them.
 
 | File | Hook |
 |---|---|
@@ -35,7 +35,7 @@ Every production hook line outside this package contains the text `nav_assist`.
 
 1. `git rm -r openpilot/selfdrive/nav_assist`
 2. Revert the hook lines listed by `git grep nav_assist -- ':!openpilot/selfdrive/nav_assist'`
-3. Cereal fields and params keys may stay; unused topics and keys are harmless
+3. Also revert `cereal/custom.capnp`, `cereal/log.capnp`, `cereal/services.py`, and `common/params_keys.h` if those keys and the topic should go away. They contain no `nav_assist` string. Leaving them is harmless: unused topic and keys.
 
 Hangul keyboard files are separate and stay when this package is removed.
 
