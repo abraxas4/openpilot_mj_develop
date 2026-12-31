@@ -13,7 +13,7 @@ FORK_MODULES = ()
 # (importer path relative to repo, imported module). Shrinks as hooks replace these.
 ALLOWLIST = {
   ('openpilot/tools/nav_turn_assist/replay_synthetic.py', 'openpilot.selfdrive.nav_assist.turn.assist'),
-  ('openpilot/tools/nav_turn_assist/replay_synthetic.py', 'openpilot.selfdrive.controls.tests.test_nav_turn_assist'),
+  ('openpilot/tools/nav_turn_assist/replay_synthetic.py', 'openpilot.selfdrive.nav_assist.tests.nta_fixtures'),
 }
 
 SCAN_ROOTS = (
