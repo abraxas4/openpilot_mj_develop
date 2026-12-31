@@ -12,7 +12,8 @@ DESCRIPTIONS = {
   ),
   'nav_lateral_assist': tr_noop(
     "Use switch: show lane-change guidance (arrow / text / screen flash) while a destination is set. " +
-    "Nav never steers; lane changes use the blinker stalk. Also available as USE on the driving screen. Default on."
+    "Also available as USE on the driving screen. Default on. " +
+    "ALC can start a gated lane change, and TRN can follow the route's turns."
   ),
   'nav_turn_assist': tr_noop(
     "Follow the route's own turns, complex curves, and exit loops. Stronger at low speed. " +
