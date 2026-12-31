@@ -513,11 +513,11 @@ class _FixedHint(LaneChangeHint):
 
 class TestAdvisorMove:
   def test_ui_shim_subclasses_core(self):
-    from openpilot.selfdrive.navigation.lane_hint_advisor import NavLaneAdvisor as CoreAdvisor
+    from openpilot.selfdrive.nav_assist.hint.advisor import NavLaneAdvisor as CoreAdvisor
     assert issubclass(NavLaneAdvisor, CoreAdvisor)
 
   def test_core_advisor_has_no_ui_import(self):
-    path = Path(__file__).resolve().parents[2] / 'navigation' / 'lane_hint_advisor.py'
+    path = Path(__file__).resolve().parents[2] / 'nav_assist' / 'hint' / 'advisor.py'
     text = path.read_text()
     assert 'ui_state' not in text
     assert 'openpilot.selfdrive.ui' not in text

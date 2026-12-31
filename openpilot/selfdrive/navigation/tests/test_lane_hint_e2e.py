@@ -13,7 +13,7 @@ import numpy as np
 import pytest
 
 from openpilot.selfdrive.nav_assist.routing.kakao import kakao_response_to_steps
-from openpilot.selfdrive.navigation.lane_hint_manual import load_manual
+from openpilot.selfdrive.nav_assist.hint.manual import load_manual
 from openpilot.selfdrive.nav_assist.common.maneuver import maneuver_kind, select_lane_hint_index
 from openpilot.selfdrive.navigation.navd import RouteEngine
 from openpilot.selfdrive.navigation.route import cumulative_distance

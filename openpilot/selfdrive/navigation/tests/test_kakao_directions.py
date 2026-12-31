@@ -526,7 +526,7 @@ class TestAdvisorFromKakaoStep:
       advisor = _advisor_from_step(fork, -10.0, maneuver_id=mid, params_store=store)
       # Past maneuver → auto-record
       assert advisor.state().direction == 0
-    from openpilot.selfdrive.navigation.lane_hint_manual import load_manual
+    from openpilot.selfdrive.nav_assist.hint.manual import load_manual
 
     class _P:
       def get(self, key):

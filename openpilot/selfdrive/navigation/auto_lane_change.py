@@ -24,7 +24,7 @@ from openpilot.selfdrive.controls.lib.auto_lane_change_controller import (
 )
 from openpilot.selfdrive.controls.lib.desire_helper import LANE_CHANGE_SPEED_MIN
 from openpilot.selfdrive.nav_assist.common.gps import fresh_gps_fix
-from openpilot.selfdrive.navigation.lane_hint_advisor import HintStage, ManeuverKind, NavLaneAdvisor
+from openpilot.selfdrive.nav_assist.hint.advisor import HintStage, ManeuverKind, NavLaneAdvisor
 from openpilot.selfdrive.nav_assist.common.maneuver import (
   maneuver_direction, select_lane_hint_index, turn_direction,
 )

@@ -1,4 +1,4 @@
-from openpilot.selfdrive.navigation.lane_hint_manual import (
+from openpilot.selfdrive.nav_assist.hint.manual import (
   auto_record_passage, load_manual, match_manual, parse_manual_entry, save_manual,
 )
 

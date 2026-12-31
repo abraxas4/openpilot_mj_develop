@@ -5,8 +5,8 @@ historical import path and falls back to ui_state when params or sm are omitted.
 """
 from __future__ import annotations
 
-from openpilot.selfdrive.navigation import lane_hint_advisor as core
-from openpilot.selfdrive.navigation.lane_hint_advisor import *  # noqa: F403
+from openpilot.selfdrive.nav_assist.hint import advisor as core
+from openpilot.selfdrive.nav_assist.hint.advisor import *  # noqa: F403
 
 __all__ = list(core.__all__)
 

@@ -389,7 +389,7 @@ class NavLaneAdvisor(LaneChangeHint):
 
   def _match_manual(self, params, direction: int, ctx: dict):
     """Match manual entries by FORK coordinates (applicable from 1000 m out)."""
-    from openpilot.selfdrive.navigation.lane_hint_manual import load_manual, match_manual
+    from openpilot.selfdrive.nav_assist.hint.manual import load_manual, match_manual
     entries = load_manual(params)
     if not entries:
       return None
@@ -413,7 +413,7 @@ class NavLaneAdvisor(LaneChangeHint):
       return
     if not ctx.get('has_location'):
       return
-    from openpilot.selfdrive.navigation.lane_hint_manual import auto_record_passage
+    from openpilot.selfdrive.nav_assist.hint.manual import auto_record_passage
     auto_record_passage(
       params,
       latitude=ctx['latitude'],

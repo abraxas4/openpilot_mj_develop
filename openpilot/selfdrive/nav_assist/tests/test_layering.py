@@ -9,8 +9,6 @@ PACKAGE = 'openpilot.selfdrive.nav_assist'
 
 # Fork modules that still live outside the package. Later moves delete these entries.
 FORK_MODULES = (
-  'openpilot.selfdrive.navigation.lane_hint_advisor',
-  'openpilot.selfdrive.navigation.lane_hint_manual',
   'openpilot.selfdrive.navigation.auto_lane_change',
   'openpilot.selfdrive.controls.lib.nav_turn_assist',
   'openpilot.selfdrive.controls.lib.auto_lane_change_controller',
