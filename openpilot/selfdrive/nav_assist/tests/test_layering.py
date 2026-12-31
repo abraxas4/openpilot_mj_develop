@@ -90,6 +90,43 @@ def test_package_root_has_no_eager_imports():
   assert _imports(init) == set()
 
 
+# Cross-layer imports. A layer may also import itself.
+LAYER_ALLOW = {
+  'common': set(),
+  'routing': {'common'},
+  'navd': {'common'},
+  'hint': {'common'},
+  'turn': {'common'},
+  'alc': {'common', 'hint'},
+  'ui': {'common', 'hint', 'routing', 'alc'},
+}
+
+
+def _layer_of(module: str) -> str | None:
+  prefix = PACKAGE + '.'
+  if not module.startswith(prefix):
+    return None
+  return module[len(prefix):].split('.', 1)[0]
+
+
+def test_intra_package_layering():
+  bad = []
+  root = ROOT / 'openpilot/selfdrive/nav_assist'
+  for path in root.rglob('*.py'):
+    if _is_test(path):
+      continue
+    importer = _module_of(path)
+    layer = _layer_of(importer)
+    if layer not in LAYER_ALLOW:
+      continue
+    allowed = LAYER_ALLOW[layer] | {layer}
+    for imported in _imports(path):
+      other = _layer_of(imported)
+      if other is not None and other not in allowed:
+        bad.append((path.relative_to(ROOT).as_posix(), imported))
+  assert not bad, f'intra-package layering violations: {bad}'
+
+
 # Production hook lines outside the package. Must match the README table.
 HOOK_FILES = {
   'openpilot/cereal/custom.capnp',
