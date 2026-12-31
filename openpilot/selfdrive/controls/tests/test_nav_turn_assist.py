@@ -710,6 +710,33 @@ def test_window_ready_before_full_route():
   assert cycles <= FULL_READY_CYCLES
 
 
+def test_shorter_reroute_resets_window_scan():
+  from openpilot.selfdrive.controls.lib.nav_turn_assist import reset_cycle_work
+  route_a = _straight_coords(8.0)
+  build = _RouteBuild()
+  build.observe(SimpleNamespace(coordinates=route_a))
+  build.set_fix(route_a[-1].longitude, route_a[-1].latitude)
+  cycles = 0
+  while not build.profile.ready and cycles < 400:
+    reset_cycle_work()
+    build.step()
+    cycles += 1
+  assert build.profile.ready
+  assert build._scan_best_i > 10
+  # A shorter route that does not share the old prefix. The old scan index must not survive.
+  route_b = [SimpleNamespace(longitude=0.02 + i * 20.0 / 111320.0, latitude=0.001) for i in range(40)]
+  build.observe(SimpleNamespace(coordinates=route_b))
+  build.set_fix(route_b[0].longitude, route_b[0].latitude)
+  cycles = 0
+  while not build.profile.ready and cycles < 400:
+    reset_cycle_work()
+    build.step()
+    cycles += 1
+  assert build.profile.ready
+  assert build._scan_best_i < len(route_b)
+  assert float(build.profile.built_lo) == 0.0
+
+
 def test_reroute_reuses_unchanged_prefix():
   coords = _straight_coords(20.0)
   build = _RouteBuild()

@@ -990,6 +990,7 @@ class _RouteBuild:
       self.cursor = prefix
       self._builder = None
       self._raw_s = None
+      self._reset_window_scan()
       self.profile.complete = prefix >= n and self.profile.complete
       return
     self.cursor = 0
@@ -1001,6 +1002,7 @@ class _RouteBuild:
     self._raw_s = None
     self._len_i = 1
     self._run_s = 0.0
+    self._reset_window_scan()
 
   def _common_prefix(self, coords) -> int:
     old = self.coords
@@ -1089,6 +1091,12 @@ class _RouteBuild:
       self._full_builder = None
     self.last_step_s = time.perf_counter() - started
 
+  def _reset_window_scan(self) -> None:
+    self._scan_i = 0
+    self._scan_best_i = 0
+    self._scan_best_d = 1e18
+    self._fix_xy = None
+
   def _window_is_full(self) -> bool:
     if self._raw_s is None or self._len_i < self.local_n:
       return False
@@ -1117,7 +1125,7 @@ class _RouteBuild:
       s_hi = WINDOW_AHEAD_M
       i1 = int(np.searchsorted(self._raw_s, s_hi, side='right'))
       return 0, max(2, min(n, i1 + 1)), 0.0
-    i_near = int(self._scan_best_i)
+    i_near = min(int(self._scan_best_i), n - 1)
     s_near = float(self._raw_s[i_near])
     s_lo = max(0.0, s_near - WINDOW_BEHIND_M)
     s_hi = s_near + WINDOW_AHEAD_M
