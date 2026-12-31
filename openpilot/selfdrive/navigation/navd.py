@@ -10,7 +10,7 @@ from openpilot.selfdrive.navigation.helpers import latest_gps_source
 from openpilot.selfdrive.navigation.lane_hint_geometry import (
   AutoIntersectionDistanceProvider, apply_lane_hint_route_info,
 )
-from openpilot.selfdrive.navigation.lane_hint_target import select_lane_hint_index
+from openpilot.selfdrive.nav_assist.common.maneuver import select_lane_hint_index
 from openpilot.selfdrive.navigation.route import along_path, local_meters
 from openpilot.selfdrive.navigation.routing import select_routing_provider
 

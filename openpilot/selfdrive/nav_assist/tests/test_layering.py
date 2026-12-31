@@ -20,7 +20,6 @@ FORK_MODULES = (
   'openpilot.selfdrive.navigation.lane_hint_advisor',
   'openpilot.selfdrive.navigation.lane_hint_manual',
   'openpilot.selfdrive.navigation.auto_lane_change',
-  'openpilot.selfdrive.navigation.lane_hint_target',
   'openpilot.selfdrive.controls.lib.nav_turn_assist',
   'openpilot.selfdrive.controls.lib.auto_lane_change_controller',
   'openpilot.selfdrive.controls.lib.lane_change_request',
@@ -38,7 +37,7 @@ FORK_MODULES = (
 ALLOWLIST = {
   ('openpilot/selfdrive/navigation/navd.py', 'openpilot.selfdrive.navigation.dead_reckoning'),
   ('openpilot/selfdrive/navigation/navd.py', 'openpilot.selfdrive.navigation.lane_hint_geometry'),
-  ('openpilot/selfdrive/navigation/navd.py', 'openpilot.selfdrive.navigation.lane_hint_target'),
+  ('openpilot/selfdrive/navigation/navd.py', 'openpilot.selfdrive.nav_assist.common.maneuver'),
   ('openpilot/selfdrive/navigation/navd.py', 'openpilot.selfdrive.navigation.routing'),
   ('openpilot/selfdrive/controls/controlsd.py', 'openpilot.selfdrive.controls.lib.nav_turn_assist'),
   ('openpilot/selfdrive/controls/lib/desire_helper.py', 'openpilot.selfdrive.controls.lib.lane_change_request'),
@@ -96,7 +95,8 @@ def _violations() -> set[tuple[str, str]]:
       for imported in _imports(path):
         if imported == PACKAGE or imported.startswith(PACKAGE + '.'):
           hook = imported[len(PACKAGE) + 1:]
-          if not inside and not hook.endswith('_hook'):
+          # Fork files still outside the package may import internals until they move.
+          if not inside and not hook.endswith('_hook') and not _is_fork_module(importer):
             bad.add((rel, imported))
           continue
         if inside:

@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from openpilot.selfdrive.navigation.lane_hint_target import ManeuverKind
+from openpilot.selfdrive.nav_assist.common.maneuver import ManeuverKind
 from openpilot.selfdrive.ui.onroad.lane_change_hint import (
   HINT_LARGE_WITHIN_M, HINT_START_MOTORWAY_M, HINT_START_NO_DATA_M, HintStage,
   LaneChangeHint, LaneChangeHintState, NavLaneAdvisor, TURN_ARROW_START_M,

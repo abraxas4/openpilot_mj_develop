@@ -67,7 +67,7 @@ def drive_alc(spec, *, alc=True, v_ego=_V_EGO, car=None, hook=None, gps_fix=True
     target_type = ''
     target_d = None
     if mans:
-      from openpilot.selfdrive.navigation.lane_hint_target import select_lane_hint_index
+      from openpilot.selfdrive.nav_assist.common.maneuver import select_lane_hint_index
       idx = select_lane_hint_index(mans)
       if idx is not None:
         target_type = mans[idx].type

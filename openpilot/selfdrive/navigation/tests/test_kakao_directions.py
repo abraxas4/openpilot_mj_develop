@@ -13,7 +13,7 @@ from openpilot.selfdrive.navigation.lane_hint_geometry import (
   AutoIntersectionDistanceProvider, KakaoIntersectionDistanceProvider, kakao_motorway_segment,
 )
 from openpilot.selfdrive.navigation.routing import FallbackRoutingProvider, select_routing_provider
-from openpilot.selfdrive.navigation.lane_hint_target import is_lane_change_maneuver
+from openpilot.selfdrive.nav_assist.common.maneuver import is_lane_change_maneuver
 from openpilot.selfdrive.ui.onroad.lane_change_hint import HintStage, NavLaneAdvisor
 
 

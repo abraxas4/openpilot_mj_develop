@@ -21,7 +21,7 @@ import numpy as np
 
 from openpilot.common.realtime import DT_CTRL
 from openpilot.common.swaglog import cloudlog
-from openpilot.selfdrive.navigation.lane_hint_target import hint_direction, is_lane_change_maneuver, turn_direction
+from openpilot.selfdrive.nav_assist.common.maneuver import hint_direction, is_lane_change_maneuver, turn_direction
 from openpilot.selfdrive.navigation.route import local_meters, nearest_segment
 
 DS = 1.0

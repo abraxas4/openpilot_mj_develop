@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import pytest
 
 from openpilot.selfdrive.navigation.kakao_directions import KAKAO_GUIDE_TYPE_MAP, map_kakao_guide_type
-from openpilot.selfdrive.navigation.lane_hint_target import (
+from openpilot.selfdrive.nav_assist.common.maneuver import (
   ManeuverKind, hint_direction, is_lane_change_maneuver, maneuver_direction,
   maneuver_kind, select_lane_hint_index,
 )

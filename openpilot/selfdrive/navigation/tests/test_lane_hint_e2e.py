@@ -14,7 +14,7 @@ import pytest
 
 from openpilot.selfdrive.navigation.kakao_directions import kakao_response_to_steps
 from openpilot.selfdrive.navigation.lane_hint_manual import load_manual
-from openpilot.selfdrive.navigation.lane_hint_target import maneuver_kind, select_lane_hint_index
+from openpilot.selfdrive.nav_assist.common.maneuver import maneuver_kind, select_lane_hint_index
 from openpilot.selfdrive.navigation.navd import RouteEngine
 from openpilot.selfdrive.navigation.route import cumulative_distance
 from openpilot.selfdrive.ui.onroad.lane_change_hint import HintStage, NavLaneAdvisor

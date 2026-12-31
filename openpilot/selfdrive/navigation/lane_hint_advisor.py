@@ -32,7 +32,7 @@ import abc
 from dataclasses import dataclass
 from enum import Enum
 
-from openpilot.selfdrive.navigation.lane_hint_target import (
+from openpilot.selfdrive.nav_assist.common.maneuver import (
   ManeuverKind, _norm, hint_direction, maneuver_direction, maneuver_kind,
   select_lane_hint_index,
 )
