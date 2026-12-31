@@ -11,7 +11,7 @@ from openpilot.selfdrive.controls.lib.auto_lane_change_controller import AutoLan
 from openpilot.selfdrive.controls.lib.desire_helper import DesireHelper
 from openpilot.selfdrive.controls.lib.lane_change_request import NO_REQUEST
 from openpilot.selfdrive.navigation.auto_lane_change import NavLaneChangeAdvisor
-from openpilot.selfdrive.navigation.kakao_directions import kakao_response_to_steps
+from openpilot.selfdrive.nav_assist.routing.kakao import kakao_response_to_steps
 from openpilot.selfdrive.navigation.navd import RouteEngine
 from openpilot.selfdrive.navigation.tests.alc_fixtures import (
   CarSide, Clock, NavSide, Params, car_params, gps, left_turn_model, route_msg,

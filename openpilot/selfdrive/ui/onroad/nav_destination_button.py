@@ -4,13 +4,13 @@ from __future__ import annotations
 import raylib_nb as rl
 
 from openpilot.common.params import Params
-from openpilot.selfdrive.navigation.destination import (
+from openpilot.selfdrive.nav_assist.routing.destination import (
   clear_nav_destination,
   format_destination,
   parse_destination_text,
   set_nav_destination,
 )
-from openpilot.selfdrive.navigation.geocode import (
+from openpilot.selfdrive.nav_assist.routing.geocode import (
   GeocodeJob,
   resolve_kakao_rest_api_key,
   resolve_mapbox_token,

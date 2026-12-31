@@ -307,7 +307,7 @@ class TestRouteEngine(unittest.TestCase):
     ])
 
   def test_mapbox_token_param_and_env(self):
-    from openpilot.selfdrive.navigation.mapbox_directions import MapboxRoutingProvider
+    from openpilot.selfdrive.nav_assist.routing.mapbox import MapboxRoutingProvider
     self.values['MapboxToken'] = 'pk.param'
     provider = MapboxRoutingProvider(params=self.engine.params)
     host, token = provider._endpoint()

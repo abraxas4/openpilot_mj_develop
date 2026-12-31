@@ -8,8 +8,8 @@ from __future__ import annotations
 
 from typing import Any, Protocol
 
-from openpilot.selfdrive.navigation.kakao_directions import KakaoRoutingProvider
-from openpilot.selfdrive.navigation.mapbox_directions import MapboxRoutingProvider
+from openpilot.selfdrive.nav_assist.routing.kakao import KakaoRoutingProvider
+from openpilot.selfdrive.nav_assist.routing.mapbox import MapboxRoutingProvider
 
 
 class RoutingProvider(Protocol):

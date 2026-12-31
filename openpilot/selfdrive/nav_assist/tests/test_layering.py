@@ -9,12 +9,6 @@ PACKAGE = 'openpilot.selfdrive.nav_assist'
 
 # Fork modules that still live outside the package. Later moves delete these entries.
 FORK_MODULES = (
-  'openpilot.selfdrive.navigation.kakao_directions',
-  'openpilot.selfdrive.navigation.mapbox_directions',
-  'openpilot.selfdrive.navigation.routing',
-  'openpilot.selfdrive.navigation.geocode',
-  'openpilot.selfdrive.navigation.destination',
-  'openpilot.selfdrive.navigation.favorites',
   'openpilot.selfdrive.navigation.dead_reckoning',
   'openpilot.selfdrive.navigation.lane_hint_geometry',
   'openpilot.selfdrive.navigation.lane_hint_advisor',
@@ -38,7 +32,7 @@ ALLOWLIST = {
   ('openpilot/selfdrive/navigation/navd.py', 'openpilot.selfdrive.navigation.dead_reckoning'),
   ('openpilot/selfdrive/navigation/navd.py', 'openpilot.selfdrive.navigation.lane_hint_geometry'),
   ('openpilot/selfdrive/navigation/navd.py', 'openpilot.selfdrive.nav_assist.common.maneuver'),
-  ('openpilot/selfdrive/navigation/navd.py', 'openpilot.selfdrive.navigation.routing'),
+  ('openpilot/selfdrive/navigation/navd.py', 'openpilot.selfdrive.nav_assist.routing.provider'),
   ('openpilot/selfdrive/controls/controlsd.py', 'openpilot.selfdrive.controls.lib.nav_turn_assist'),
   ('openpilot/selfdrive/controls/lib/desire_helper.py', 'openpilot.selfdrive.controls.lib.lane_change_request'),
   ('openpilot/selfdrive/modeld/modeld.py', 'openpilot.selfdrive.controls.lib.auto_lane_change_controller'),

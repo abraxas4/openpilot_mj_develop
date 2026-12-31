@@ -5,7 +5,7 @@ import math
 import re
 from typing import Any
 
-from openpilot.selfdrive.navigation.destination import set_nav_destination
+from openpilot.selfdrive.nav_assist.routing.destination import set_nav_destination
 
 MAX_FAVORITES = 30
 _NAME_RE = re.compile(r"\s+")

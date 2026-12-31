@@ -8,7 +8,7 @@ from typing import Any
 
 import requests
 
-from openpilot.selfdrive.navigation.geocode import resolve_mapbox_token
+from openpilot.selfdrive.nav_assist.routing.geocode import resolve_mapbox_token
 
 DEFAULT_TIMEOUT_S = 10.0
 

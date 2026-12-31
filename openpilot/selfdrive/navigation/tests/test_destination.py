@@ -1,6 +1,6 @@
 import unittest
 
-from openpilot.selfdrive.navigation.destination import (
+from openpilot.selfdrive.nav_assist.routing.destination import (
   clear_nav_destination,
   format_destination,
   parse_destination_text,

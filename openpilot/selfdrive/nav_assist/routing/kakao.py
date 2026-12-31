@@ -13,7 +13,7 @@ from typing import Any
 import numpy as np
 import requests
 
-from openpilot.selfdrive.navigation.geocode import resolve_kakao_rest_api_key
+from openpilot.selfdrive.nav_assist.routing.geocode import resolve_kakao_rest_api_key
 
 KAKAO_DIRECTIONS_URL = "https://apis-navi.kakaomobility.com/v1/directions"
 DEFAULT_TIMEOUT_S = 10.0

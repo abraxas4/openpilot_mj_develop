@@ -5,14 +5,14 @@ import pytest
 
 import numpy as np
 
-from openpilot.selfdrive.navigation.kakao_directions import (
+from openpilot.selfdrive.nav_assist.routing.kakao import (
   KAKAO_DIRECTIONS_URL, KakaoRoutingProvider, decode_vertexes, kakao_response_to_steps,
   map_kakao_guide_type,
 )
 from openpilot.selfdrive.navigation.lane_hint_geometry import (
   AutoIntersectionDistanceProvider, KakaoIntersectionDistanceProvider, kakao_motorway_segment,
 )
-from openpilot.selfdrive.navigation.routing import FallbackRoutingProvider, select_routing_provider
+from openpilot.selfdrive.nav_assist.routing.provider import FallbackRoutingProvider, select_routing_provider
 from openpilot.selfdrive.nav_assist.common.maneuver import is_lane_change_maneuver
 from openpilot.selfdrive.ui.onroad.lane_change_hint import HintStage, NavLaneAdvisor
 

@@ -3,7 +3,7 @@ from unittest.mock import MagicMock, patch
 
 import requests
 
-from openpilot.selfdrive.navigation.geocode import (
+from openpilot.selfdrive.nav_assist.routing.geocode import (
   GeocodeJob,
   GeocodePlace,
   GeocodeResult,
@@ -104,8 +104,8 @@ class TestResolveKakaoKey(unittest.TestCase):
 
 class TestGeocodeAddress(unittest.TestCase):
   def test_no_key(self):
-    with patch("openpilot.selfdrive.navigation.geocode.resolve_mapbox_token", return_value=None), \
-         patch("openpilot.selfdrive.navigation.geocode.resolve_kakao_rest_api_key", return_value=None):
+    with patch("openpilot.selfdrive.nav_assist.routing.geocode.resolve_mapbox_token", return_value=None), \
+         patch("openpilot.selfdrive.nav_assist.routing.geocode.resolve_kakao_rest_api_key", return_value=None):
       result = geocode_address("강남역", token=None)
     self.assertFalse(result.ok)
     self.assertIn("KakaoRestApiKey", result.error)
@@ -116,7 +116,7 @@ class TestGeocodeAddress(unittest.TestCase):
     response = MagicMock(status_code=200)
     response.json.return_value = {"features": []}
     session.get.return_value = response
-    with patch("openpilot.selfdrive.navigation.geocode.resolve_kakao_rest_api_key", return_value=None):
+    with patch("openpilot.selfdrive.nav_assist.routing.geocode.resolve_kakao_rest_api_key", return_value=None):
       result = geocode_address("nowhere", token="pk.test", session=session)
     self.assertFalse(result.ok)
     self.assertIn("No results", result.error)
@@ -128,7 +128,7 @@ class TestGeocodeAddress(unittest.TestCase):
       "features": [{"text": "강남역", "place_name": "강남역, 서울", "center": [127.0, 37.5]}]
     }
     session.get.return_value = response
-    with patch("openpilot.selfdrive.navigation.geocode.resolve_kakao_rest_api_key", return_value=None):
+    with patch("openpilot.selfdrive.nav_assist.routing.geocode.resolve_kakao_rest_api_key", return_value=None):
       result = geocode_address("강남역", token="pk.test", session=session)
     self.assertTrue(result.ok)
     self.assertEqual(result.places[0].name, "강남역")
@@ -136,7 +136,7 @@ class TestGeocodeAddress(unittest.TestCase):
   def test_network_error(self):
     session = MagicMock()
     session.get.side_effect = requests.exceptions.ConnectionError()
-    with patch("openpilot.selfdrive.navigation.geocode.resolve_kakao_rest_api_key", return_value=None):
+    with patch("openpilot.selfdrive.nav_assist.routing.geocode.resolve_kakao_rest_api_key", return_value=None):
       result = geocode_address("강남역", token="pk.test", session=session)
     self.assertFalse(result.ok)
     self.assertIn("internet", result.error.lower())
@@ -154,7 +154,7 @@ class TestGeocodeAddress(unittest.TestCase):
       }]
     }
     session.get.return_value = response
-    with patch("openpilot.selfdrive.navigation.geocode.resolve_mapbox_token", return_value=None):
+    with patch("openpilot.selfdrive.nav_assist.routing.geocode.resolve_mapbox_token", return_value=None):
       result = geocode_address("강남역", token=None, kakao_key="kakao_test", session=session)
     self.assertTrue(result.ok)
     self.assertEqual(result.places[0].name, "강남역 2호선")
@@ -177,7 +177,7 @@ class TestGeocodeAddress(unittest.TestCase):
       }]
     }
     session.get.side_effect = [empty, address]
-    with patch("openpilot.selfdrive.navigation.geocode.resolve_mapbox_token", return_value=None):
+    with patch("openpilot.selfdrive.nav_assist.routing.geocode.resolve_mapbox_token", return_value=None):
       result = geocode_address("황새울로 315", token=None, kakao_key="kakao_test", session=session)
     self.assertTrue(result.ok)
     self.assertIn("황새울로", result.places[0].name)
@@ -192,7 +192,7 @@ class TestGeocodeAddress(unittest.TestCase):
       "features": [{"text": "정자역", "place_name": "정자역, 성남", "center": [127.1, 37.3]}]
     }
     session.get.return_value = response
-    with patch("openpilot.selfdrive.navigation.geocode.resolve_kakao_rest_api_key", return_value=None):
+    with patch("openpilot.selfdrive.nav_assist.routing.geocode.resolve_kakao_rest_api_key", return_value=None):
       result = geocode_address("정자역", token="pk.test", session=session)
     self.assertTrue(result.ok)
     self.assertEqual(result.places[0].name, "정자역")
@@ -217,7 +217,7 @@ class TestGeocodeAddress(unittest.TestCase):
 class TestGeocodeJob(unittest.TestCase):
   def test_async_poll(self):
     job = GeocodeJob()
-    with patch("openpilot.selfdrive.navigation.geocode.geocode_address") as mock_geo:
+    with patch("openpilot.selfdrive.nav_assist.routing.geocode.geocode_address") as mock_geo:
       mock_geo.return_value = GeocodeResult(ok=True, places=(GeocodePlace("A", 1.0, 2.0, "A"),))
       job.start("A", "pk.test")
       import time

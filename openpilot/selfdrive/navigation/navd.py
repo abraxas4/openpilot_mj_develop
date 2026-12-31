@@ -12,7 +12,7 @@ from openpilot.selfdrive.navigation.lane_hint_geometry import (
 )
 from openpilot.selfdrive.nav_assist.common.maneuver import select_lane_hint_index
 from openpilot.selfdrive.navigation.route import along_path, local_meters
-from openpilot.selfdrive.navigation.routing import select_routing_provider
+from openpilot.selfdrive.nav_assist.routing.provider import select_routing_provider
 
 REROUTE_DISTANCE = 25
 MANEUVER_TRANSITION_THRESHOLD = 10

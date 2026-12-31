@@ -6,14 +6,14 @@ from collections.abc import Callable
 import raylib_nb as rl
 
 from openpilot.common.params import Params
-from openpilot.selfdrive.navigation.destination import set_nav_destination
-from openpilot.selfdrive.navigation.favorites import (
+from openpilot.selfdrive.nav_assist.routing.destination import set_nav_destination
+from openpilot.selfdrive.nav_assist.routing.favorites import (
   add_favorite,
   load_favorite_as_destination,
   load_favorites,
   remove_favorite,
 )
-from openpilot.selfdrive.navigation.geocode import GeocodePlace
+from openpilot.selfdrive.nav_assist.routing.geocode import GeocodePlace
 from openpilot.system.ui.lib.application import FontWeight, gui_app
 from openpilot.system.ui.lib.multilang import tr
 from openpilot.system.ui.widgets import Widget

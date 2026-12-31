@@ -1,6 +1,6 @@
 import unittest
 
-from openpilot.selfdrive.navigation.favorites import (
+from openpilot.selfdrive.nav_assist.routing.favorites import (
   add_favorite,
   load_favorite_as_destination,
   load_favorites,
