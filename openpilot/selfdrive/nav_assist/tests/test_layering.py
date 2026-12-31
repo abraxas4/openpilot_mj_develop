@@ -88,3 +88,51 @@ def test_layering_matches_allowlist():
 def test_package_root_has_no_eager_imports():
   init = ROOT / 'openpilot/selfdrive/nav_assist/__init__.py'
   assert _imports(init) == set()
+
+
+# Production hook lines outside the package. Must match the README table.
+HOOK_FILES = {
+  'openpilot/cereal/custom.capnp',
+  'openpilot/cereal/log.capnp',
+  'openpilot/cereal/services.py',
+  'openpilot/common/params_keys.h',
+  'openpilot/selfdrive/controls/lib/desire_helper.py',
+  'openpilot/selfdrive/modeld/modeld.py',
+  'openpilot/selfdrive/controls/controlsd.py',
+  'openpilot/selfdrive/navigation/navd.py',
+  'openpilot/selfdrive/navigation/mapsd.py',
+  'openpilot/selfdrive/ui/ui_state.py',
+  'openpilot/selfdrive/ui/onroad/augmented_road_view.py',
+  'openpilot/selfdrive/ui/layouts/settings/developer.py',
+  'openpilot/system/manager/manager.py',
+}
+
+
+def test_hook_sites_match_readme():
+  readme = (ROOT / 'openpilot/selfdrive/nav_assist/README.md').read_text()
+  for path in HOOK_FILES:
+    short = path.split('openpilot/', 1)[-1]
+    if short.startswith('selfdrive/'):
+      short = short[len('selfdrive/'):]
+    if short.startswith('system/'):
+      short = short[len('system/'):]
+    assert short in readme, f'README missing hook file {short}'
+  found = set()
+  for path in (ROOT / 'openpilot').rglob('*'):
+    if not path.is_file() or 'nav_assist' in path.parts or 'tests' in path.parts:
+      continue
+    if path.suffix not in {'.py', '.h', '.capnp'}:
+      continue
+    text = path.read_text(errors='ignore')
+    if 'nav_assist' in text or path.relative_to(ROOT).as_posix() in {
+      'openpilot/cereal/custom.capnp', 'openpilot/cereal/log.capnp',
+      'openpilot/cereal/services.py', 'openpilot/common/params_keys.h',
+    }:
+      rel = path.relative_to(ROOT).as_posix()
+      if rel in HOOK_FILES or 'nav_assist' in text:
+        found.add(rel)
+  extra = sorted(found - HOOK_FILES)
+  missing = sorted(HOOK_FILES - found)
+  assert not extra, f'hook files not in README table: {extra}'
+  assert not missing, f'README hook files with no remaining hook: {missing}'
+

@@ -1,0 +1,44 @@
+# nav_assist
+
+Removable navigation guidance, lane-change hint, automatic lane change, and turn assist.
+
+## Bases
+
+- Official upstream base: `8773a6b3f`
+- Owner main: `915bb5f9a` (this fork's main, not official upstream)
+
+Line counts in reviews use both commits. `915bb5f9a` already contains this fork's non-navigation changes.
+
+## Hook sites
+
+Every production hook line outside this package contains the text `nav_assist`.
+
+| File | Hook |
+|---|---|
+| `cereal/custom.capnp` | `NavLaneHintContext` in the custom slot |
+| `cereal/log.capnp` | `navLaneHintContext` event field |
+| `cereal/services.py` | `navLaneHintContext` service |
+| `common/params_keys.h` | navigation and assist keys |
+| `controls/lib/desire_helper.py` | optional `request`; abort; nudgeless torque |
+| `modeld/modeld.py` | `modeld_hook.make_lane_change_controller` |
+| `controls/controlsd.py` | `controlsd_hook.NavTurnAssistHook` before `clip_curvature` |
+| `navigation/navd.py` | `navd_hook.NavdExtension`; official Mapbox block stays |
+| `navigation/mapsd.py` | `mapsd_hook.open_map_tiles` |
+| `ui/ui_state.py` | `navLaneHintContext` topic |
+| `ui/onroad/augmented_road_view.py` | `ui_hook.NavOnroadOverlay` |
+| `ui/layouts/settings/developer.py` | `ui_hook.NavSettingsSection` |
+| `system/manager/manager.py` | `manager_hook.migrate_params` |
+
+`navigation/tests/test_navigation.py` stays the official file. Fork routing checks live in `tests/test_navd_routing.py`.
+
+## Removal
+
+1. `git rm -r openpilot/selfdrive/nav_assist`
+2. Revert the hook lines listed by `git grep nav_assist -- ':!openpilot/selfdrive/nav_assist'`
+3. Cereal fields and params keys may stay; unused topics and keys are harmless
+
+Hangul keyboard files are separate and stay when this package is removed.
+
+## Out of scope this round
+
+`nav_turn_assist` remains one module at `turn/assist.py`. The later split is deferred until after a drive.

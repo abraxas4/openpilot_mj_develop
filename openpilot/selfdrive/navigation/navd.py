@@ -11,7 +11,7 @@ from openpilot.common.realtime import Ratekeeper
 from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.navigation.helpers import latest_gps_source
 from openpilot.selfdrive.navigation.route import along_path, local_meters
-from openpilot.selfdrive.nav_assist.navd_hook import NavdExtension
+from openpilot.selfdrive.nav_assist.navd_hook import NavdExtension  # nav_assist
 
 REROUTE_DISTANCE = 25
 MANEUVER_TRANSITION_THRESHOLD = 10
@@ -74,7 +74,7 @@ class RouteEngine:
     route = self.route
     try:
       self.recompute_route(gps_ok=source is not None)
-      self.last_position, self.last_bearing = self.ext.dead_reckon(
+      self.last_position, self.last_bearing = self.ext.dead_reckon(  # nav_assist
         route=self.route, route_geometry=self.route_geometry, step_idx=self.step_idx,
         position=self.last_position, bearing=self.last_bearing, source=source,
         sm=self.sm, log_mono=self.sm.logMonoTime,
@@ -169,7 +169,7 @@ class RouteEngine:
     self.step_idx = 0
 
   def dead_reckon(self, source):
-    self.last_position, self.last_bearing = self.ext.dead_reckon(
+    self.last_position, self.last_bearing = self.ext.dead_reckon(  # nav_assist
       route=self.route, route_geometry=self.route_geometry, step_idx=self.step_idx,
       position=self.last_position, bearing=self.last_bearing, source=source,
       sm=self.sm, log_mono=self.sm.logMonoTime,

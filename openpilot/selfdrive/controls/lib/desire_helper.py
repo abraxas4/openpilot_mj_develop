@@ -33,7 +33,7 @@ class DesireHelper:
     self.steering_pressed = lateral_active and carstate.steeringPressed and (self.steering_pressed or not self.prev_steering_pressed)
     self.prev_steering_pressed = carstate.steeringPressed
 
-    if not lateral_active or self.lane_change_timer > LANE_CHANGE_TIME_MAX or (request is not None and request.abort):
+    if not lateral_active or self.lane_change_timer > LANE_CHANGE_TIME_MAX or (request is not None and request.abort):  # nav_assist
       self.lane_change_state = LaneChangeState.off
       self.lane_change_direction = LaneChangeDirection.none
       self.lane_change_timer = 0.0

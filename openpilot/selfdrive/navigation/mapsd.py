@@ -38,7 +38,7 @@ class MapsD:
     try:
       if self.tracker is not None and now >= self.retry_at:
         if self.renderer is None:
-          self.renderer = MapRenderer(PMTiles(open_map_tiles()))
+          self.renderer = MapRenderer(PMTiles(open_map_tiles()))  # nav_assist
         if not self.prefetched:
           # TODO: fetch the tiles more intelligently on demand
           # Every tile the route can show is fetched up front, so each render below is a cache hit.
