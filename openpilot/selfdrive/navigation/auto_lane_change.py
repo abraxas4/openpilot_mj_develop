@@ -54,6 +54,12 @@ ADJ_STABLE_S = 1.0
 # Left and U-turn ALC only when the left road edge sits just beyond the target lane.
 # A farther edge means the adjacent space may be an oncoming lane.
 LEFT_EDGE_GAP_MAX_M = 2.0
+LEFT_EDGE_STD_MAX = 0.5
+UTURN_STABLE_S = 2.0
+ONCOMING_HOLD_S = 3.0
+ONCOMING_SPEED_MPS = -2.0
+# Ego left line to left road edge must span the ego lane plus the target lane.
+SAME_DIR_SPAN_MIN_M = 4.5
 PARAM_CACHE_S = 1.0
 PROMPTED_MAX = 256
 
@@ -109,11 +115,108 @@ def left_edge_gap_m(m) -> float | None:
 
 
 def same_direction_left_lane(m) -> bool:
-  """True only when the left adjacent lane looks like the last same-direction lane."""
+  """True only when the left adjacent lane looks like the last same-direction lane.
+
+  A 1-2 m curb gap alone also matches a one-lane two-way road. Require a confident
+  left edge and a span from the ego left line to that edge of at least two lanes.
+  """
   if not adjacent_lane_evidence(m, -1):
     return False
+  try:
+    if float(m.roadEdgeStds[0]) > LEFT_EDGE_STD_MAX:
+      return False
+  except (AttributeError, IndexError, TypeError, ValueError):
+    return False
   gap = left_edge_gap_m(m)
-  return gap is not None and ADJ_EDGE_GAP_MIN_M < gap <= LEFT_EDGE_GAP_MAX_M
+  if gap is None or not (ADJ_EDGE_GAP_MIN_M < gap <= LEFT_EDGE_GAP_MAX_M):
+    return False
+  try:
+    spans = []
+    for idx in ADJ_IDXS:
+      y_ego_left = -1.0 * float(m.laneLines[1].y[idx])
+      y_edge = -1.0 * float(m.roadEdges[0].y[idx])
+      if not (math.isfinite(y_ego_left) and math.isfinite(y_edge)):
+        return False
+      spans.append(y_edge - y_ego_left)
+    if min(spans) < SAME_DIR_SPAN_MIN_M:
+      return False
+  except (AttributeError, IndexError, TypeError, ValueError):
+    return False
+  return True
+
+
+def oncoming_target_lead(model, sm, direction, v_ego) -> bool:
+  """True when a lead in the target lane is closing faster than ego speed."""
+  if direction == 0:
+    return False
+  band = _target_lane_band(model, direction)
+  if band is None:
+    return False
+  y_lo, y_hi = band
+  leads = []
+  try:
+    leads.extend(list(getattr(model, 'leadsV3', None) or []))
+  except TypeError:
+    pass
+  try:
+    if sm is not None and sm.valid.get('radarState', False):
+      radar = sm['radarState']
+      for name in ('leadOne', 'leadTwo'):
+        lead = getattr(radar, name, None)
+        if lead is not None and bool(getattr(lead, 'status', False)):
+          leads.append(lead)
+  except (AttributeError, KeyError, TypeError):
+    pass
+  for lead in leads:
+    try:
+      y = _lead_y(lead)
+      v_rel = _lead_v_rel(lead, v_ego)
+      prob = float(getattr(lead, 'prob', 1.0) if not isinstance(getattr(lead, 'prob', 1.0), (list, tuple)) else lead.prob[0])
+    except (AttributeError, IndexError, TypeError, ValueError):
+      continue
+    if y is None or v_rel is None or prob < 0.5:
+      continue
+    if y_lo <= y <= y_hi and v_rel < -abs(float(v_ego)) and v_rel < ONCOMING_SPEED_MPS:
+      return True
+  return False
+
+
+def _target_lane_band(model, direction):
+  try:
+    if direction < 0:
+      y_outer = float(model.laneLines[0].y[0])
+      y_inner = float(model.laneLines[1].y[0])
+    else:
+      y_inner = float(model.laneLines[2].y[0])
+      y_outer = float(model.laneLines[3].y[0])
+    return (min(y_outer, y_inner), max(y_outer, y_inner))
+  except (AttributeError, IndexError, TypeError, ValueError):
+    return None
+
+
+def _lead_y(lead):
+  y = getattr(lead, 'y', None)
+  if isinstance(y, (list, tuple)):
+    return float(y[0]) if y else None
+  d_rel = getattr(lead, 'dRel', None)
+  y_rel = getattr(lead, 'yRel', None)
+  if y_rel is not None:
+    return float(y_rel)
+  if y is not None:
+    return float(y)
+  return None if d_rel is None else 0.0
+
+
+def _lead_v_rel(lead, v_ego):
+  if getattr(lead, 'vRel', None) is not None:
+    return float(lead.vRel)
+  v = getattr(lead, 'v', None)
+  if isinstance(v, (list, tuple)):
+    v = v[0] if v else None
+  if v is None:
+    return None
+  # Model lead speed is absolute. Relative speed is lead speed minus ego speed.
+  return float(v) - float(v_ego)
 
 
 class AdjacentLaneStability:
@@ -132,7 +235,12 @@ class AdjacentLaneStability:
       return False
     if self._since is None:
       self._since = now
-    return (now - self._since) + 1e-9 >= ADJ_STABLE_S
+    return self.stable_for(now, ADJ_STABLE_S)
+
+  def stable_for(self, now: float, need_s: float) -> bool:
+    if self._since is None:
+      return False
+    return (now - self._since) + 1e-9 >= float(need_s)
 
 
 class _CachedParams:
@@ -284,6 +392,8 @@ class NavLaneChangeAdvisor(LaneChangeAdvisor):
     self._lateral = None
     self._hint = None
     self._evidence_logged = set()
+    self._oncoming_until = 0.0
+    self._oncoming_until = 0.0
 
   def on_prompt(self, proposal: LaneChangeProposal, now: float) -> None:
     if proposal.maneuver_id:
@@ -486,9 +596,16 @@ class NavLaneChangeAdvisor(LaneChangeAdvisor):
     uturn = is_turn and str(getattr(target, 'modifier', '') or '').strip().lower() == 'uturn'
     if is_turn and direction < 0:
       evidence = same_direction_left_lane(model_v2)
-    stable = self._stability.update(evidence, direction, now)
-    if is_turn and (already_in_turn_lane(model_v2, direction) or (direction < 0 and not evidence)):
-      return LaneChangeProposal(reason='turn_lane', keep_ok=True, **base)
+    self._stability.update(evidence, direction, now)
+    need_s = UTURN_STABLE_S if uturn else ADJ_STABLE_S
+    stable = bool(evidence) and self._stability.stable_for(now, need_s)
+    if is_turn and direction != 0 and oncoming_target_lead(model_v2, sm, direction, v_ego):
+      self._oncoming_until = now + ONCOMING_HOLD_S
+    oncoming = is_turn and now < self._oncoming_until
+    if oncoming:
+      evidence = False
+    if is_turn and (already_in_turn_lane(model_v2, direction) or (direction < 0 and not evidence) or oncoming):
+      return LaneChangeProposal(reason='oncoming' if oncoming else 'turn_lane', keep_ok=not oncoming, **base)
     start_ok = (
       keep_ok
       and seen is not None and seen >= seen_min
@@ -507,7 +624,7 @@ class NavLaneChangeAdvisor(LaneChangeAdvisor):
       self._log_evidence(model_v2, direction, dist, v_ego)
     return LaneChangeProposal(
       direction=direction, maneuver_id=mid, distance_m=dist,
-      start_ok=start_ok, keep_ok=keep_ok, nudgeless_ok=(stable and evidence and not uturn), reason=reason,
+      start_ok=start_ok, keep_ok=keep_ok, nudgeless_ok=(stable and evidence), reason=reason,
     )
 
   def _route_lateral(self, nav, now: float) -> float | None:

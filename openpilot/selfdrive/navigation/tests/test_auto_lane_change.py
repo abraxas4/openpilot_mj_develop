@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import subprocess
 import sys
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -379,21 +380,40 @@ class TestAdvisor:
     assert proposal.start_ok is False
     assert proposal.reason == 'turn_lane'
 
-  def test_uturn_requires_driver_nudge(self):
+  def test_uturn_is_automatic_after_two_seconds(self):
     adv, nav, car, clock = _ready(distance=450.0, mtype='turn', modifier='uturn', motorway=False, v_ego=12.0)
     proposal = _two_counted(adv, nav, car, clock, 260.0, 240.0, mtype='turn', modifier='uturn', motorway=False)
     assert proposal.start_ok
-    for _ in range(25):
-      proposal = adv.evaluate(car, left_turn_model(), clock.t)
+    early = None
+    for _ in range(20):
+      _publish_fix(nav, clock)
+      _publish_nav(nav, clock, 240.0, mtype='turn', modifier='uturn', motorway=False)
+      early = adv.evaluate(car, left_turn_model(), clock.t)
       clock.advance(0.05)
-    assert proposal.nudgeless_ok is False
+    assert early.nudgeless_ok is False
+    late = None
+    for i in range(30):
+      _publish_fix(nav, clock)
+      _publish_nav(nav, clock, 239.0 - i, mtype='turn', modifier='uturn', motorway=False)
+      late = adv.evaluate(car, left_turn_model(), clock.t)
+      clock.advance(0.05)
+    assert late.nudgeless_ok is True
+
+  def test_left_turn_blocks_oncoming_lead(self):
     adv, nav, car, clock = _ready(distance=450.0, mtype='turn', modifier='left', motorway=False, v_ego=12.0)
-    _two_counted(adv, nav, car, clock, 260.0, 240.0, mtype='turn', modifier='left', motorway=False)
-    left = None
-    for _ in range(25):
-      left = adv.evaluate(car, left_turn_model(), clock.t)
-      clock.advance(0.05)
-    assert left.nudgeless_ok is True
+    model = left_turn_model()
+    model.leadsV3 = [SimpleNamespace(prob=0.9, y=[-3.5], v=[-8.0])]
+    proposal = _two_counted(
+      adv, nav, car, clock, 260.0, 240.0, model=model,
+      mtype='turn', modifier='left', motorway=False,
+    )
+    assert proposal.start_ok is False
+    assert proposal.reason == 'oncoming'
+
+  def test_left_turn_blocks_uncertain_left_edge(self):
+    model = left_turn_model()
+    model.roadEdgeStds[0] = 0.8
+    assert same_direction_left_lane(model) is False
 
   def test_hint_stage_large_is_required_for_motorway(self):
     assert LANE_CHANGE_SPEED_MIN < 15.0

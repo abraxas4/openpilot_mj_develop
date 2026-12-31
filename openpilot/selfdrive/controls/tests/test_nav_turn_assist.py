@@ -10,8 +10,9 @@ import pytest
 from openpilot.common.realtime import DT_CTRL
 from openpilot.selfdrive.controls.lib.drive_helpers import scheduled_lat_accel_limit, scheduled_max_curvature
 from openpilot.selfdrive.controls.lib.nav_turn_assist import (
-  AlongTrackEstimator, DriverIntent, NavTurnAssist, RouteCurvatureProfile, _RouteBuild,
-  curvature_allowance, driver_intent_curvature, low_speed_blend, low_speed_scale, speed_weight,
+  MAX_CYCLE_WORK_PEAK, PARAM_CACHE_FRAMES, AlongTrackEstimator, DriverIntent, NavTurnAssist, RouteCurvatureProfile, _RouteBuild,
+  curvature_allowance, cycle_work, driver_intent_curvature, heading_taper_scale, low_speed_blend,
+  low_speed_scale, speed_weight,
 )
 
 
@@ -402,9 +403,163 @@ def test_long_loop_direction_conflict_uses_feature_span():
   assert end - start > 50.0
   assist._est.s_est = start + 5.0
   cs = SimpleNamespace(vEgo=8.0)
-  # Opposite maneuver near the far end of the loop, well away from the midpoint.
+  # An opposite turn at the loop exit must not cancel the loop.
   dist = (end - 5.0) - assist._est.s_est
-  assert assist._direction_conflict(_MapSM(distance=dist, modifier='left'), cs, sign) is True
+  assert assist._direction_conflict(_MapSM(distance=dist, modifier='left'), cs, sign) is False
+  # An opposite turn at this feature's entry is a real conflict.
+  assert assist._direction_conflict(_MapSM(distance=start - assist._est.s_est, modifier='left'), cs, sign) is True
+
+
+def _drive_route_updates(coords, fix_lon, fix_lat, cycles_limit=30000):
+  params = SimpleNamespace(get_bool=lambda key: True, get=lambda key: {'latitude': 0.0, 'longitude': 0.01})
+  assist = NavTurnAssist(params, SimpleNamespace(brand='hyundai'))
+  route = SimpleNamespace(coordinates=coords)
+  peak_work = 0
+  peak_s = 0.0
+  matched = False
+  import time
+  for i in range(cycles_limit):
+    sm = _MapSM()
+    sm.valid['navRoute'] = True
+    sm.valid['gpsLocation'] = True
+    sm.data['navRoute'] = route
+    sm.data['gpsLocation'] = SimpleNamespace(
+      longitude=fix_lon, latitude=fix_lat, hasFix=True, bearingDeg=90.0, horizontalAccuracy=3.0, bearingAccuracyDeg=5.0,
+    )
+    sm.logMonoTime['gpsLocation'] = 2_000_000_000 + i
+    cs = SimpleNamespace(vEgo=8.0, steeringTorque=0.0, steeringPressed=False, steeringAngleDeg=0.0, steeringRateDeg=0.0)
+    started = time.perf_counter()
+    assist.update(0.0, cs, sm, 0.0, _VM(), SimpleNamespace(angleOffsetDeg=0.0, roll=0.0), 0.2, False)
+    peak_s = max(peak_s, time.perf_counter() - started)
+    peak_work = max(peak_work, cycle_work())
+    if assist._est._have_fix:
+      matched = True
+      if assist._route.profile.ready and i > 5:
+        break
+  return assist, peak_work, peak_s, matched
+
+
+def _straight_coords(km, step_m=20.0):
+  n = int(km * 1000.0 / step_m) + 1
+  return [SimpleNamespace(longitude=(i * step_m) / 111320.0, latitude=0.0) for i in range(n)]
+
+
+def _noisy_coords(km=50.0, step_m=8.0):
+  n = int(km * 1000.0 / step_m) + 1
+  coords = []
+  for i in range(n):
+    # Gentle repeated bends, still on the equator, so the profile has many features.
+    north_m = 12.0 * math.sin(i * step_m / 18.0)
+    coords.append(SimpleNamespace(longitude=(i * step_m) / 111320.0, latitude=north_m / 111320.0))
+  return coords
+
+
+@pytest.mark.parametrize('kind,km', [('straight', 50.0), ('straight', 100.0), ('straight', 300.0), ('noisy', 50.0)])
+def test_route_update_work_is_bounded(kind, km):
+  coords = _noisy_coords(km) if kind == 'noisy' else _straight_coords(km)
+  assist, peak_work, peak_s, matched = _drive_route_updates(coords, coords[10].longitude, coords[10].latitude)
+  assert assist._route.profile.ready
+  assert matched
+  assert peak_work <= MAX_CYCLE_WORK_PEAK
+  # Host timing is recorded for the report; the assertion above is the count bound.
+  assert peak_s < 0.05
+  if kind == 'noisy':
+    assert len(assist._route.profile.features) >= 20
+
+
+def test_toggle_off_on_resets_localization():
+  assist, _profile = _assist_on_corner()
+  assist._est.s_est = 40.0
+  assist._est.available = True
+  assist._est.on_route = True
+  assist._est._have_fix = True
+  state = {'on': True}
+  assist._params = SimpleNamespace(get_bool=lambda key: state['on'], get=lambda key: {'latitude': 0.0})
+  cs = SimpleNamespace(vEgo=4.0, steeringTorque=0.0, steeringPressed=False, steeringAngleDeg=0.0, steeringRateDeg=0.0)
+  state['on'] = False
+  assist._frames = PARAM_CACHE_FRAMES - 1
+  assist.update(0.02, cs, _MapSM(), 0.0, _VM(), SimpleNamespace(angleOffsetDeg=0.0, roll=0.0), 0.2, True)
+  state['on'] = True
+  assist._frames = PARAM_CACHE_FRAMES - 1
+  assist.update(0.02, cs, _MapSM(), 0.0, _VM(), SimpleNamespace(angleOffsetDeg=0.0, roll=0.0), 0.2, True)
+  assert assist._est.available is False
+  assert assist._est._have_fix is False
+  assert assist._w == 0.0
+
+
+def test_loop_and_s_curve_stay_engaged_with_later_left_turn():
+  radius = 40.0
+  ang = np.linspace(0.0, 1.5 * np.pi, int(radius * 1.5 * np.pi / 2.0) + 1)
+  profile = RouteCurvatureProfile.from_local_xy(radius * np.sin(ang), -radius * (1.0 - np.cos(ang)))
+  assist, _ = _assist_on_corner()
+  assist._route.profile = profile
+  start, end, _sign, _ = profile.features[0]
+  assist._est.s_est = 0.5 * (start + end)
+  assist._est.available = True
+  assist._est.on_route = True
+  cs = SimpleNamespace(vEgo=8.0, steeringTorque=0.0, steeringPressed=False, steeringAngleDeg=0.0, steeringRateDeg=0.0)
+  out = 0.0
+  for _ in range(40):
+    out = assist.update(0.0, cs, _MapSM(distance=end - assist._est.s_est + 10.0, modifier='left'), 0.02, _VM(),
+                        SimpleNamespace(angleOffsetDeg=0.0, roll=0.0), 0.2, True)
+  assert out > 0.0
+  assert assist._cancelled == set()
+
+  # Right curve followed by a left curve. The later left turn must not cancel the right curve.
+  xs = list(np.arange(0.0, 40.0, 2.0))
+  ys = [0.0] * len(xs)
+  for d in np.arange(2.0, 30.0, 2.0):
+    xs.append(40.0)
+    ys.append(-d)
+  for d in np.arange(2.0, 40.0, 2.0):
+    xs.append(40.0 - d)
+    ys.append(-30.0)
+  scurve = RouteCurvatureProfile.from_local_xy(xs, ys)
+  assert len(scurve.features) >= 2
+  assist, _ = _assist_on_corner()
+  assist._route.profile = scurve
+  right = scurve.features[0]
+  assist._est.s_est = 0.5 * (right[0] + right[1])
+  assist._est.available = True
+  assist._est.on_route = True
+  left_start = scurve.features[1][0]
+  peak = 0.0
+  for _ in range(30):
+    peak = max(peak, assist.update(0.0, cs, _MapSM(distance=left_start - assist._est.s_est, modifier='left'), 0.02, _VM(),
+                                  SimpleNamespace(angleOffsetDeg=0.0, roll=0.0), 0.2, True))
+  assert peak > 0.0
+  assert assist._cancelled == set()
+
+
+def test_heading_scale_tapers_when_heading_catches_up():
+  assert heading_taper_scale(10.0 / 3.6, 1, 0.08) == 1.18
+  assert heading_taper_scale(10.0 / 3.6, 1, 0.0) == 1.0
+  assert heading_taper_scale(10.0 / 3.6, 1, -0.02) == 1.0
+  mid = heading_taper_scale(10.0 / 3.6, 1, 0.01)
+  assert 1.0 < mid < 1.18
+
+
+def test_toggle_off_fades_last_assist():
+  assist, profile = _assist_on_corner()
+  corner_s = float(profile.s[int(np.argmax(profile.kappa >= 0.03))])
+  assist._est.s_est = corner_s - 4.0
+  cs = SimpleNamespace(vEgo=4.0, steeringTorque=0.0, steeringPressed=False, steeringAngleDeg=0.0, steeringRateDeg=0.0)
+  last = 0.0
+  for _ in range(80):
+    last = assist.update(0.0, cs, _MapSM(distance=8.0), 0.0, _VM(), SimpleNamespace(angleOffsetDeg=0.0, roll=0.0), 0.2, True)
+  assert last > 0.02
+  assist._params = SimpleNamespace(get_bool=lambda key: False, get=lambda key: {'latitude': 0.0})
+  assist._frames = PARAM_CACHE_FRAMES - 1
+  faded = assist.update(0.0, cs, _MapSM(distance=8.0), 0.0, _VM(), SimpleNamespace(angleOffsetDeg=0.0, roll=0.0), 0.2, True)
+  assert 0.0 < faded < last
+
+
+def test_param_read_failure_defaults_on():
+  def boom(key):
+    raise RuntimeError('missing key')
+  assist = NavTurnAssist(SimpleNamespace(get_bool=boom, get=boom), SimpleNamespace(brand='hyundai'))
+  assist._read_params()
+  assert assist._enabled is True
 
 
 def test_fifty_km_route_cycle_stays_under_1ms():
@@ -418,6 +573,8 @@ def test_fifty_km_route_cycle_stays_under_1ms():
   peak = 0.0
   cycles = 0
   while not build.profile.ready and cycles < 20000:
+    from openpilot.selfdrive.controls.lib.nav_turn_assist import reset_cycle_work
+    reset_cycle_work()
     started = time.perf_counter()
     build.step()
     peak = max(peak, time.perf_counter() - started)

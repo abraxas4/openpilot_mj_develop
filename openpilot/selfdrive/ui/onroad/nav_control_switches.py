@@ -11,13 +11,6 @@ import raylib_nb as rl
 
 from openpilot.cereal import log
 from openpilot.common.params import Params
-
-
-def _param_bool(params, key, default=False):
-  try:
-    return bool(params.get_bool(key))
-  except Exception:
-    return default
 from openpilot.selfdrive.controls.lib.auto_lane_change_controller import alc_indicator, bsm_available
 from openpilot.selfdrive.ui import UI_BORDER_SIZE
 from openpilot.selfdrive.ui.onroad.nav_destination_button import BTN_SIZE, MARGIN
@@ -26,6 +19,13 @@ from openpilot.system.ui.lib.application import FontWeight, MousePos, gui_app
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.widgets import Widget
 from openpilot.system.ui.widgets.toggle import Toggle, WIDTH as TOGGLE_W, HEIGHT as TOGGLE_H
+
+
+def _param_bool(params, key, default=False):
+  try:
+    return bool(params.get_bool(key))
+  except Exception:
+    return default
 
 LABEL_GAP = 8
 ROW_GAP = 10
@@ -102,7 +102,10 @@ class NavControlSwitches(Widget):
     self._params.put_bool("AutoLaneChangeEnabled", state, block=True)
 
   def _on_trn(self, state: bool):
-    self._params.put_bool("NavTurnAssistEnabled", state, block=True)
+    try:
+      self._params.put_bool("NavTurnAssistEnabled", state, block=True)
+    except Exception:
+      return
 
   def _alc_label_state(self) -> str:
     gen = self._gen.get_state()
