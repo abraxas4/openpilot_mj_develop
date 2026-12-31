@@ -12,7 +12,7 @@ from openpilot.common.realtime import DT_MDL
 from openpilot.selfdrive.controls.lib.desire_helper import (
   LANE_CHANGE_SPEED_MIN, DesireHelper,
 )
-from openpilot.selfdrive.controls.lib.lane_change_request import NO_REQUEST, LaneChangeRequest
+from openpilot.selfdrive.nav_assist.alc.request import NO_REQUEST, LaneChangeRequest
 
 LaneChangeState = log.LaneChangeState
 LaneChangeDirection = log.LaneChangeDirection

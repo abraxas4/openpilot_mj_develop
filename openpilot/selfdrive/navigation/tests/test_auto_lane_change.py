@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 from openpilot.selfdrive.controls.lib.desire_helper import LANE_CHANGE_SPEED_MIN
-from openpilot.selfdrive.navigation.auto_lane_change import (
+from openpilot.selfdrive.nav_assist.alc.nav_advisor import (
   ADJ_STABLE_S, NavLaneChangeAdvisor, adjacent_lane_evidence, oncoming_target_lead, same_direction_left_lane,
 )
 from openpilot.selfdrive.navigation.tests.alc_fixtures import (
@@ -126,7 +126,7 @@ class TestAdvisor:
   def test_module_import_has_no_ui_or_raylib(self):
     code = "\n".join((
       "import sys",
-      "import openpilot.selfdrive.navigation.auto_lane_change",
+      "import openpilot.selfdrive.nav_assist.alc.nav_advisor",
       "assert 'raylib_nb' not in sys.modules",
       "assert not any(name.startswith('openpilot.selfdrive.ui') for name in sys.modules)",
     ))
@@ -342,7 +342,7 @@ class TestAdvisor:
   def test_no_coordinates_or_id_logged(self):
     adv, nav, car, clock = _ready(distance=650.0)
     events = []
-    import openpilot.selfdrive.navigation.auto_lane_change as mod
+    import openpilot.selfdrive.nav_assist.alc.nav_advisor as mod
     orig = mod.cloudlog.event
 
     def capture(name, *args, **kwargs):

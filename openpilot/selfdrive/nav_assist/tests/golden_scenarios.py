@@ -213,7 +213,7 @@ def record_alc():
   def _event(name, *args, **kwargs):
     events.append(str(name))
 
-  with patch('openpilot.selfdrive.navigation.auto_lane_change.cloudlog.event', side_effect=_event):
+  with patch('openpilot.selfdrive.nav_assist.alc.nav_advisor.cloudlog.event', side_effect=_event):
     records, _loads = drive_alc(spec, alc=True, v_ego=12.0)
   direction = np.array([int(r['request'].direction) for r in records], dtype=np.int16)
   abort = np.array([int(bool(r['request'].abort)) for r in records], dtype=np.uint8)

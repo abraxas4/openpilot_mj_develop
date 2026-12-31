@@ -9,12 +9,12 @@ import pytest
 
 from openpilot.cereal import log
 from openpilot.common.realtime import DT_MDL
-from openpilot.selfdrive.controls.lib.auto_lane_change_controller import (
+from openpilot.selfdrive.nav_assist.alc.controller import (
   PENDING_TIMEOUT_S, SIGNAL_MIN_S, AutoLaneChangeController, LaneChangeAdvisor,
   LaneChangeProposal, alc_indicator, bsm_available,
 )
 from openpilot.selfdrive.controls.lib.desire_helper import LANE_CHANGE_SPEED_MIN, DesireHelper
-from openpilot.selfdrive.controls.lib.lane_change_request import NO_REQUEST
+from openpilot.selfdrive.nav_assist.alc.request import NO_REQUEST
 from openpilot.selfdrive.controls.tests.test_desire_helper import _UpstreamDH, _cs
 
 LaneChangeState = log.LaneChangeState
@@ -450,7 +450,7 @@ class TestAutoLaneChangeController:
     assert alc_indicator(True, True, True, True, True) == 'active'
 
   def test_controller_has_no_nav_or_ui_imports(self):
-    text = (Path(__file__).resolve().parents[1] / 'lib' / 'auto_lane_change_controller.py').read_text()
+    text = (Path(__file__).resolve().parents[2] / 'nav_assist' / 'alc' / 'controller.py').read_text()
     assert 'import openpilot.selfdrive.navigation' not in text
     assert 'from openpilot.selfdrive.navigation' not in text
     assert 'openpilot.selfdrive.ui' not in text

@@ -19,7 +19,7 @@ import numpy as np
 
 from openpilot.common.realtime import DT_MDL
 from openpilot.common.swaglog import cloudlog
-from openpilot.selfdrive.controls.lib.auto_lane_change_controller import (
+from openpilot.selfdrive.nav_assist.alc.controller import (
   LaneChangeAdvisor, LaneChangeProposal, NO_PROPOSAL,
 )
 from openpilot.selfdrive.controls.lib.desire_helper import LANE_CHANGE_SPEED_MIN

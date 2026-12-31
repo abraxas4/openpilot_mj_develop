@@ -1,7 +1,7 @@
 from openpilot.cereal import log
 from openpilot.common.constants import CV
 from openpilot.common.realtime import DT_MDL
-from openpilot.selfdrive.controls.lib.lane_change_request import LaneChangeRequest, NO_REQUEST
+from openpilot.selfdrive.nav_assist.alc.request import LaneChangeRequest, NO_REQUEST
 
 LaneChangeState = log.LaneChangeState
 LaneChangeDirection = log.LaneChangeDirection

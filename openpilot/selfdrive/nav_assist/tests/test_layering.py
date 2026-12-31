@@ -9,10 +9,7 @@ PACKAGE = 'openpilot.selfdrive.nav_assist'
 
 # Fork modules that still live outside the package. Later moves delete these entries.
 FORK_MODULES = (
-  'openpilot.selfdrive.navigation.auto_lane_change',
   'openpilot.selfdrive.controls.lib.nav_turn_assist',
-  'openpilot.selfdrive.controls.lib.auto_lane_change_controller',
-  'openpilot.selfdrive.controls.lib.lane_change_request',
   'openpilot.selfdrive.ui.onroad.lane_change_hint',
   'openpilot.selfdrive.ui.onroad.nav_lane_change_arrow',
   'openpilot.selfdrive.ui.onroad.nav_arrow_geometry',
@@ -26,15 +23,13 @@ FORK_MODULES = (
 # (importer path relative to repo, imported module). Shrinks as hooks replace these.
 ALLOWLIST = {
   ('openpilot/selfdrive/controls/controlsd.py', 'openpilot.selfdrive.controls.lib.nav_turn_assist'),
-  ('openpilot/selfdrive/controls/lib/desire_helper.py', 'openpilot.selfdrive.controls.lib.lane_change_request'),
-  ('openpilot/selfdrive/modeld/modeld.py', 'openpilot.selfdrive.controls.lib.auto_lane_change_controller'),
+  ('openpilot/selfdrive/controls/lib/desire_helper.py', 'openpilot.selfdrive.nav_assist.alc.request'),
+  ('openpilot/selfdrive/modeld/modeld.py', 'openpilot.selfdrive.nav_assist.alc.controller'),
   ('openpilot/selfdrive/ui/onroad/augmented_road_view.py', 'openpilot.selfdrive.ui.onroad.nav_control_switches'),
   ('openpilot/selfdrive/ui/onroad/augmented_road_view.py', 'openpilot.selfdrive.ui.onroad.nav_destination_button'),
   ('openpilot/selfdrive/ui/onroad/augmented_road_view.py', 'openpilot.selfdrive.ui.onroad.nav_lane_change_arrow'),
   ('openpilot/selfdrive/ui/onroad/augmented_road_view.py', 'openpilot.selfdrive.ui.onroad.navigation'),
   ('openpilot/selfdrive/ui/layouts/settings/developer.py', 'openpilot.selfdrive.ui.widgets.nav_destination'),
-  ('openpilot/selfdrive/ui/onroad/nav_control_switches.py', 'openpilot.selfdrive.controls.lib.auto_lane_change_controller'),
-  ('openpilot/selfdrive/navigation/auto_lane_change.py', 'openpilot.selfdrive.controls.lib.auto_lane_change_controller'),
   ('openpilot/tools/nav_turn_assist/replay_synthetic.py', 'openpilot.selfdrive.controls.lib.nav_turn_assist'),
   ('openpilot/tools/nav_turn_assist/replay_synthetic.py', 'openpilot.selfdrive.controls.tests.test_nav_turn_assist'),
 }
@@ -93,7 +88,7 @@ def _violations() -> set[tuple[str, str]]:
         if importer.startswith('openpilot.selfdrive.ui.') and _is_fork_module(imported) and imported.startswith('openpilot.selfdrive.controls.'):
           bad.add((rel, imported))
         # The nav advisor must not import the controller package.
-        if importer == 'openpilot.selfdrive.navigation.auto_lane_change' and imported.startswith('openpilot.selfdrive.controls.lib.auto_lane_change_controller'):
+        if importer == 'openpilot.selfdrive.nav_assist.alc.nav_advisor' and imported.startswith('openpilot.selfdrive.nav_assist.alc.controller'):
           bad.add((rel, imported))
   tool = ROOT / 'openpilot/tools/nav_turn_assist/replay_synthetic.py'
   if tool.is_file():

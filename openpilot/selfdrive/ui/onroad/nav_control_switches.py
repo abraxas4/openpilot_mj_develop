@@ -11,7 +11,7 @@ import raylib_nb as rl
 
 from openpilot.cereal import log
 from openpilot.common.params import Params
-from openpilot.selfdrive.controls.lib.auto_lane_change_controller import alc_indicator, bsm_available
+from openpilot.selfdrive.nav_assist.alc.controller import alc_indicator, bsm_available
 from openpilot.selfdrive.ui import UI_BORDER_SIZE
 from openpilot.selfdrive.ui.onroad.nav_destination_button import BTN_SIZE, MARGIN
 from openpilot.selfdrive.ui.ui_state import ui_state
