@@ -5,7 +5,8 @@ import pytest
 
 from openpilot.selfdrive.navigation.kakao_directions import KAKAO_GUIDE_TYPE_MAP, map_kakao_guide_type
 from openpilot.selfdrive.navigation.lane_hint_target import (
-  is_lane_change_maneuver, maneuver_direction, select_lane_hint_index,
+  ManeuverKind, hint_direction, is_lane_change_maneuver, maneuver_direction,
+  maneuver_kind, select_lane_hint_index,
 )
 
 
@@ -29,15 +30,15 @@ def _class_of(mtype, modifier) -> str:
 # §1 rule table, keyed by Kakao guide type (mapped type/modifier, no side text).
 _EXPECTED = {
   0: 'PASS',
-  1: 'STOP', 2: 'STOP', 3: 'STOP',
+  1: 'TARGET', 2: 'TARGET', 3: 'TARGET',
   5: 'TARGET', 6: 'TARGET',
   7: 'STOP',  # off ramp, side unknown
   8: 'TARGET', 9: 'TARGET',
   10: 'STOP',  # on ramp, side unknown
   11: 'TARGET', 12: 'TARGET',
   14: 'PASS', 15: 'PASS', 16: 'PASS', 17: 'PASS',
-  18: 'STOP', 19: 'STOP', 20: 'STOP', 21: 'STOP', 22: 'STOP', 23: 'STOP',
-  24: 'STOP', 25: 'STOP', 26: 'STOP', 27: 'STOP', 28: 'STOP', 29: 'PASS',
+  18: 'TARGET', 19: 'TARGET', 20: 'TARGET', 21: 'TARGET', 22: 'TARGET', 23: 'TARGET',
+  24: 'TARGET', 25: 'TARGET', 26: 'TARGET', 27: 'TARGET', 28: 'TARGET', 29: 'PASS',
   30: 'STOP', 31: 'STOP', 32: 'STOP', 33: 'STOP', 34: 'STOP', 35: 'STOP',
   36: 'STOP', 37: 'STOP', 38: 'STOP', 39: 'STOP', 40: 'STOP', 41: 'STOP',
   42: 'STOP',
@@ -93,12 +94,14 @@ class TestSelectIndex:
     assert select_lane_hint_index(mans) == 2
 
   @pytest.mark.parametrize('blocker', [
-    _m('turn', 'left'),
     _m('roundabout', 'right'),
     _m('arrive', ''),
     _m('continue', 'uturn'),
+    _m('turn', 'straight'),
+    _m('turn', ''),
+    _m('end of road', ''),
   ])
-  def test_stop_on_turn_roundabout_arrive_uturn(self, blocker):
+  def test_stop_on_roundabout_arrive_sided_and_unsided_turn(self, blocker):
     assert select_lane_hint_index([blocker, _m('fork', 'right', 300)]) is None
 
   def test_unknown_side_stops(self):
@@ -149,3 +152,39 @@ class TestSelectIndex:
       _m('fork', 'right', 300),
       _m('continue', 'slight left', 700),
     ]) == 0
+
+  @pytest.mark.parametrize('mtype,modifier,direction', [
+    ('turn', 'left', -1),
+    ('turn', 'right', 1),
+    ('turn', 'slight left', -1),
+    ('turn', 'slight right', 1),
+    ('turn', 'sharp left', -1),
+    ('turn', 'sharp right', 1),
+    ('turn', 'uturn', -1),
+    ('end of road', 'left', -1),
+    ('end of road', 'right', 1),
+  ])
+  def test_turn_is_target(self, mtype, modifier, direction):
+    assert select_lane_hint_index([_m(mtype, modifier), _m('fork', 'right', 300)]) == 0
+    assert maneuver_kind(mtype, modifier) is ManeuverKind.turn
+    assert hint_direction(mtype, modifier) == direction
+    assert maneuver_direction(mtype, modifier) == 0
+
+  def test_turn_before_fork_selects_turn(self):
+    assert select_lane_hint_index([
+      _m('continue', 'straight', 200),
+      _m('turn', 'left', 300),
+      _m('fork', 'right', 700),
+    ]) == 1
+
+  @pytest.mark.parametrize('mtype,modifier,kind', [
+    ('fork', 'right', ManeuverKind.lane),
+    ('off ramp', 'left', ManeuverKind.lane),
+    ('turn', 'left', ManeuverKind.turn),
+    ('end of road', 'right', ManeuverKind.turn),
+    ('roundabout', 'right', ManeuverKind.none),
+    ('continue', 'straight', ManeuverKind.none),
+    ('turn', '', ManeuverKind.none),
+  ])
+  def test_maneuver_kind_table(self, mtype, modifier, kind):
+    assert maneuver_kind(mtype, modifier) is kind

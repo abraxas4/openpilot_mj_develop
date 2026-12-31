@@ -15,13 +15,13 @@ Start-position rules (fork/merge/ramp only; same for left and right):
       arrow_start = manual distance if matched, else 300 m
   - manual match is by FORK coordinates in navLaneHintContext (from 1000 m out)
 
+Turn hints (display only; never auto-record, never manual, ignore motorway):
+  - text from 500 m to 300 m, small arrow from 300 m to 150 m, large at or under 150 m
+  - turns never drive ALC; see navigation/auto_lane_change.py
+
 Display stages: none / small / large. Large is within HINT_LARGE_WITHIN_M.
 Blinker same direction hides the hint; after it turns off, stay on small until
 the maneuver is passed. Maneuver id change resets blinker state.
-
-A future AutoLaneChangeEnabled mode would consume the same LaneChangeHint to
-feed a virtual blinker into DesireHelper via a carState adapter plus a
-side-lane check. Do not implement that here.
 """
 from __future__ import annotations
 
@@ -30,14 +30,31 @@ from dataclasses import dataclass
 from enum import Enum
 
 from openpilot.selfdrive.navigation.lane_hint_target import (
-  maneuver_direction, select_lane_hint_index,
+  ManeuverKind, _norm, hint_direction, maneuver_direction, maneuver_kind,
+  select_lane_hint_index,
 )
+
+# Re-exported: callers historically imported maneuver_direction from this module.
+__all__ = [
+  'ManeuverKind', 'hint_direction', 'maneuver_direction', 'maneuver_kind',
+  'select_lane_hint_index',
+]
 
 # Tunable constants (meters). Keep at top of this file for log-based retuning.
 HINT_START_MOTORWAY_M = 1000.0
 HINT_LARGE_WITHIN_M = 500.0
 HINT_START_NO_DATA_M = 300.0
 HINT_END_M = -8.0
+
+# Turn hints: display only, never ALC. Distances from a small set of turn approaches.
+TURN_TEXT_START_M = 500.0
+TURN_ARROW_START_M = 300.0
+TURN_LARGE_WITHIN_M = 150.0
+TURN_TEXT = {
+  'left': "좌회전 차로로", 'sharp left': "좌회전 차로로", 'slight left': "왼쪽 차로로",
+  'right': "우회전 차로로", 'sharp right': "우회전 차로로", 'slight right': "오른쪽 차로로",
+  'uturn': "유턴 차로로",
+}
 
 TEXT_RIGHTMOST = "직진 차로 중 가장 오른쪽으로"
 TEXT_LEFTMOST = "직진 차로 중 가장 왼쪽으로"
@@ -56,6 +73,7 @@ class LaneChangeHintState:
   text: str = ""
   distance_m: float | None = None
   maneuver_id: str = ""
+  kind: ManeuverKind = ManeuverKind.none
 
   @staticmethod
   def inactive() -> LaneChangeHintState:
@@ -69,6 +87,17 @@ def prepare_lane_text(direction: int, target_lane: int | None = None) -> str:
     return TEXT_RIGHTMOST
   if direction < 0:
     return TEXT_LEFTMOST
+  return ""
+
+
+def prepare_turn_text(direction: int, modifier: str) -> str:
+  text = TURN_TEXT.get(_norm(modifier))
+  if text:
+    return text
+  if direction < 0:
+    return "좌회전 차로로"
+  if direction > 0:
+    return "우회전 차로로"
   return ""
 
 
@@ -102,9 +131,10 @@ class LaneChangeHint(abc.ABC):
 
 
 class NavLaneAdvisor(LaneChangeHint):
-  def __init__(self, params=None, sm=None):
+  def __init__(self, params=None, sm=None, auto_record: bool = True):
     self._params = params
     self._sm = sm
+    self._auto_record = auto_record
     self._maneuver_id: str | None = None
     self._blinker_seen = False
     self._post_blinker_small_only = False
@@ -155,7 +185,10 @@ class NavLaneAdvisor(LaneChangeHint):
     if target is None:
       return LaneChangeHintState.inactive()
 
-    direction = maneuver_direction(getattr(target, 'type', ''), getattr(target, 'modifier', ''))
+    t = getattr(target, 'type', '')
+    mod = getattr(target, 'modifier', '')
+    kind = maneuver_kind(t, mod)
+    direction = hint_direction(t, mod)
     if direction == 0:
       return LaneChangeHintState.inactive()
 
@@ -173,7 +206,8 @@ class NavLaneAdvisor(LaneChangeHint):
 
     # Past the maneuver (with a short hold): clear and allow auto-record once per id.
     if maneuver_dist < HINT_END_M:
-      self._maybe_auto_record(params, sm, direction, maneuver_id, ctx)
+      if kind is ManeuverKind.lane:
+        self._maybe_auto_record(params, sm, direction, maneuver_id, ctx)
       return LaneChangeHintState.inactive()
 
     try:
@@ -192,6 +226,9 @@ class NavLaneAdvisor(LaneChangeHint):
         return LaneChangeHintState.inactive()
       if self._blinker_seen and not same_blinker:
         self._post_blinker_small_only = True
+
+    if kind is ManeuverKind.turn:
+      return self._turn_state(direction, _norm(mod), maneuver_dist, maneuver_id)
 
     manual = self._match_manual(params, direction, ctx)
     manual_dist = None
@@ -224,6 +261,7 @@ class NavLaneAdvisor(LaneChangeHint):
         text=prepare_lane_text(direction, target_lane),
         distance_m=maneuver_dist,
         maneuver_id=maneuver_id,
+        kind=ManeuverKind.lane,
       )
 
     # Surface / unknown intersections: text from 1000 m down to arrow_start.
@@ -234,6 +272,7 @@ class NavLaneAdvisor(LaneChangeHint):
         text=prepare_lane_text(direction, target_lane),
         distance_m=maneuver_dist,
         maneuver_id=maneuver_id,
+        kind=ManeuverKind.lane,
       )
 
     if maneuver_dist > arrow_start:
@@ -247,6 +286,7 @@ class NavLaneAdvisor(LaneChangeHint):
         text="",
         distance_m=maneuver_dist,
         maneuver_id=maneuver_id,
+        kind=ManeuverKind.lane,
       )
 
     stage = HintStage.large if maneuver_dist <= HINT_LARGE_WITHIN_M else HintStage.small
@@ -256,6 +296,19 @@ class NavLaneAdvisor(LaneChangeHint):
       text="",
       distance_m=maneuver_dist,
       maneuver_id=maneuver_id,
+      kind=ManeuverKind.lane,
+    )
+
+  def _turn_state(self, direction, modifier, d, mid):
+    if d > TURN_TEXT_START_M:
+      return LaneChangeHintState.inactive()
+    if d > TURN_ARROW_START_M:
+      return LaneChangeHintState(
+        direction, HintStage.none, prepare_turn_text(direction, modifier), d, mid, ManeuverKind.turn,
+      )
+    small = self._post_blinker_small_only or d > TURN_LARGE_WITHIN_M
+    return LaneChangeHintState(
+      direction, HintStage.small if small else HintStage.large, "", d, mid, ManeuverKind.turn,
     )
 
   def _target(self, instruction):
@@ -332,6 +385,8 @@ class NavLaneAdvisor(LaneChangeHint):
 
   def _maybe_auto_record(self, params, sm, direction: int, maneuver_id: str, ctx: dict):
     """When passing a fork without intersection/motorway info, auto-record once per id."""
+    if not self._auto_record:
+      return
     if not maneuver_id or maneuver_id in self._auto_recorded_ids:
       return
     if ctx.get('is_motorway') or ctx.get('has_last'):

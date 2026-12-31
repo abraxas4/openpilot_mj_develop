@@ -2,9 +2,11 @@ from pathlib import Path
 
 import pytest
 
+from openpilot.selfdrive.navigation.lane_hint_target import ManeuverKind
 from openpilot.selfdrive.ui.onroad.lane_change_hint import (
   HINT_LARGE_WITHIN_M, HINT_START_MOTORWAY_M, HINT_START_NO_DATA_M, HintStage,
-  LaneChangeHint, LaneChangeHintState, NavLaneAdvisor, maneuver_direction,
+  LaneChangeHint, LaneChangeHintState, NavLaneAdvisor, TURN_ARROW_START_M,
+  TURN_LARGE_WITHIN_M, TURN_TEXT_START_M, maneuver_direction,
   prepare_lane_text, resolve_arrow_start_m,
 )
 
@@ -125,6 +127,9 @@ class TestConstants:
     assert HINT_START_MOTORWAY_M == 1000.0
     assert HINT_LARGE_WITHIN_M == 500.0
     assert HINT_START_NO_DATA_M == 300.0
+    assert TURN_TEXT_START_M == 500.0
+    assert TURN_ARROW_START_M == 300.0
+    assert TURN_LARGE_WITHIN_M == 150.0
 
 
 class TestResolveStart:
@@ -157,7 +162,7 @@ class TestExceptions:
     assert _advisor(destination=None, instruction=_Instr()).state().direction == 0
     assert _advisor(instruction=None).state().direction == 0
     assert _advisor(instruction=_Instr(), nav_valid=False).state().direction == 0
-    assert _advisor(instruction=_Instr(mtype='turn', modifier='right')).state().direction == 0
+    assert _advisor(instruction=_Instr(mtype='roundabout', modifier='right')).state().direction == 0
 
 
 class TestStartAndStages:
@@ -311,7 +316,7 @@ class TestLookaheadAndBlink:
     assert st.text == "직진 차로 중 가장 오른쪽으로"
     assert st.distance_m == 900.0
 
-  def test_all_maneuvers_turn_first_inactive(self):
+  def test_all_maneuvers_turn_first_shows_turn(self):
     mans = [
       _Man('turn', 'left', 100.0),
       _Man('fork', 'right', 400.0),
@@ -320,8 +325,11 @@ class TestLookaheadAndBlink:
       instruction=_Instr(mtype='turn', modifier='left', distance=100.0, all_maneuvers=mans),
       hint_ctx=_HintCtx(),
     ).state()
-    assert st.direction == 0
-    assert st.stage == HintStage.none
+    assert st.direction == -1
+    assert st.stage == HintStage.large
+    assert st.text == ''
+    assert st.distance_m == 100.0
+    assert st.kind is ManeuverKind.turn
 
   def test_state_carries_maneuver_id(self):
     st = _advisor(
@@ -383,6 +391,104 @@ class TestLookaheadAndBlink:
       now[0] = 30.0
       arrow._render(rect)
       assert arrow._blink_t0 == 30.0
+
+
+def _turn_advisor(distance, modifier='right', **ctx_kw):
+  return _advisor(
+    instruction=_Instr(mtype='turn', modifier=modifier, distance=distance),
+    hint_ctx=_HintCtx(**ctx_kw),
+  )
+
+
+class TestTurnHints:
+  def test_turn_stages(self):
+    st = _turn_advisor(600.0).state()
+    assert st.direction == 0
+    st = _turn_advisor(450.0).state()
+    assert st.stage == HintStage.none
+    assert st.text == "우회전 차로로"
+    assert st.kind is ManeuverKind.turn
+    st = _turn_advisor(250.0).state()
+    assert st.stage == HintStage.small
+    assert st.distance_m == 250.0
+    st = _turn_advisor(100.0).state()
+    assert st.stage == HintStage.large
+    st = _turn_advisor(-9.0).state()
+    assert st.direction == 0
+
+  def test_turn_texts(self):
+    assert _turn_advisor(450.0, 'left').state().text == "좌회전 차로로"
+    assert _turn_advisor(450.0, 'slight left').state().text == "왼쪽 차로로"
+    assert _turn_advisor(450.0, 'slight right').state().text == "오른쪽 차로로"
+    assert _turn_advisor(450.0, 'sharp left').state().text == "좌회전 차로로"
+    assert _turn_advisor(450.0, 'sharp right').state().text == "우회전 차로로"
+    assert _turn_advisor(450.0, 'uturn').state().text == "유턴 차로로"
+
+  def test_turn_not_auto_recorded(self):
+    advisor = _advisor(
+      instruction=_Instr(mtype='turn', modifier='right', distance=-9.0),
+      hint_ctx=_HintCtx(has_location=True, latitude=1.0, longitude=2.0, maneuver_id='turn-a'),
+    )
+    assert advisor.state().direction == 0
+    assert advisor._params.get('NavLaneHintManual') in (None, [])
+
+  def test_turn_ignores_manual_and_motorway(self):
+    manual = [{
+      'latitude': 1.0, 'longitude': 2.0, 'approachHeadingDeg': 90.0, 'direction': 'right',
+      'distanceFromLastIntersectionM': 900.0,
+    }]
+    ctx = {
+      'is_motorway': True, 'motorway_segment_length_m': 900.0, 'has_location': True,
+      'latitude': 1.0, 'longitude': 2.0, 'maneuver_id': 'turn-m',
+    }
+    st = _advisor(
+      instruction=_Instr(mtype='turn', modifier='right', distance=800.0),
+      hint_ctx=_HintCtx(**ctx), manual=manual,
+    ).state()
+    assert st.direction == 0
+    st = _advisor(
+      instruction=_Instr(mtype='turn', modifier='right', distance=450.0),
+      hint_ctx=_HintCtx(**ctx), manual=manual,
+    ).state()
+    assert st.text == "우회전 차로로"
+    st = _advisor(
+      instruction=_Instr(mtype='turn', modifier='right', distance=250.0),
+      hint_ctx=_HintCtx(**ctx), manual=manual,
+    ).state()
+    assert st.stage == HintStage.small
+
+  def test_turn_blinker_hides_then_small(self):
+    ctx = _HintCtx(maneuver_id='turn-b')
+    advisor = _advisor(
+      instruction=_Instr(mtype='turn', modifier='right', distance=100.0),
+      hint_ctx=ctx,
+      car_state=_CarState(right_blinker=True),
+    )
+    assert advisor.state().direction == 0
+    advisor._sm = _SM(
+      instruction=_Instr(mtype='turn', modifier='right', distance=100.0),
+      hint_ctx=ctx,
+      car_state=_CarState(),
+    )
+    st = advisor.state()
+    assert st.direction == 1
+    assert st.stage == HintStage.small
+
+  def test_lane_states_carry_lane_kind(self):
+    st = _advisor(instruction=_Instr(distance=200.0), hint_ctx=_HintCtx(is_motorway=True)).state()
+    assert st.kind is ManeuverKind.lane
+
+  def test_auto_record_false_disables_record(self):
+    advisor = NavLaneAdvisor(
+      params=_Params(destination={'latitude': 1, 'longitude': 2}),
+      sm=_SM(
+        instruction=_Instr(distance=-9.0),
+        hint_ctx=_HintCtx(has_location=True, latitude=1.0, longitude=2.0, maneuver_id='fork-ar'),
+      ),
+      auto_record=False,
+    )
+    assert advisor.state().direction == 0
+    assert advisor._params.get('NavLaneHintManual') in (None, [])
 
 
 class TestControlsHasNoNav:
