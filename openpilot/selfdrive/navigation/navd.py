@@ -9,6 +9,7 @@ from openpilot.selfdrive.navigation.helpers import latest_gps_source
 from openpilot.selfdrive.navigation.lane_hint_geometry import (
   AutoIntersectionDistanceProvider, apply_lane_hint_route_info,
 )
+from openpilot.selfdrive.navigation.lane_hint_target import select_lane_hint_index
 from openpilot.selfdrive.navigation.route import along_path, local_meters
 from openpilot.selfdrive.navigation.routing import select_routing_provider
 
@@ -153,16 +154,32 @@ class RouteEngine:
     msg.navInstruction.distanceRemaining = step['distance'] * remaining + sum(s['distance'] for s in future)
     msg.navInstruction.timeRemaining = step['duration'] * remaining + sum(s['duration'] for s in future)
 
+    # Upcoming maneuvers from the current step (banner primary, not step.maneuver:
+    # Mapbox step.maneuver is the maneuver at the start of the step).
+    upcoming, d = [], distance_to_maneuver_along_geometry
+    for k in range(self.step_idx, len(self.route)):
+      if k > self.step_idx:
+        d += self.route[k]['distance']
+      banners = self.route[k].get('bannerInstructions') or []
+      if banners:
+        p = banners[0]['primary']
+        upcoming.append((k, d, p.get('type') or '', p.get('modifier') or ''))
+    msg.navInstruction.allManeuvers = [
+      {'distance': dist, 'type': t, 'modifier': m} for _, dist, t, m in upcoming
+    ]
+    target = select_lane_hint_index(msg.navInstruction.allManeuvers)
+
     self.pm.send('navInstruction', msg)
 
-    # Lane-hint context for UI (dispatches Kakao vs Mapbox by step._provider).
-    # Includes maneuver id, fork coords, and approach heading for manual/auto-record.
-    info = self._lane_hint_provider.route_info({
-      'step': step,
-      'geometry': self.route_geometry[self.step_idx],
-      'step_idx': self.step_idx,
-    })
-    apply_lane_hint_route_info(hint_msg, info)
+    # Lane-hint context for the lookahead target (empty defaults if none).
+    if target is not None:
+      k = upcoming[target][0]
+      info = self._lane_hint_provider.route_info({
+        'step': self.route[k],
+        'geometry': self.route_geometry[k],
+        'step_idx': k,
+      })
+      apply_lane_hint_route_info(hint_msg, info)
     self.pm.send('navLaneHintContext', hint_msg)
 
     # Transition to next route segment

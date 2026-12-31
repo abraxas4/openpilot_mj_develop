@@ -163,7 +163,8 @@ class TestEndToEnd(TileServerCase):
     with OpenpilotPrefix():
       pm = messaging.PubMaster(['navInstruction', 'navRoute', 'navLaneHintContext', 'gpsLocationExternal'])
       sm = messaging.SubMaster(['gpsLocation', 'gpsLocationExternal', 'navRoute'])
-      values = {'NavDestination': dict(destination)}
+      # MapboxToken keeps the fallback provider off the comma Api path in this environment.
+      values = {'NavDestination': dict(destination), 'MapboxToken': 'test-token'}
       navd = route_engine(messaging.SubMaster(['gpsLocation', 'gpsLocationExternal']), pm, values)
       mapsd = MapsD()
       self.addCleanup(mapsd.close)
@@ -328,6 +329,16 @@ class TestRouteEngine(unittest.TestCase):
       self.engine.calculate_route((0.002, 0))
     self.engine.send_route()
     return get
+
+  def test_all_maneuvers_filled(self):
+    self.load_route()
+    self.engine.send_instruction()
+    instruction = self.last_message('navInstruction').navInstruction
+    mans = list(instruction.allManeuvers)
+    # Last step has no banners, so one upcoming maneuver.
+    self.assertEqual(len(mans), 1)
+    self.assertAlmostEqual(mans[0].distance, instruction.maneuverDistance, places=3)
+    self.assertEqual(mans[0].type, 'turn')
 
   def test_request_and_instruction(self):
     get = self.load_route()

@@ -10,10 +10,7 @@ $Cxx.namespace("cereal");
 # DO rename the structs
 # DON'T change the identifier (e.g. @0x81c2f05a394cf4af)
 
-struct NavLateralAssistState @0x81c2f05a394cf4af {
-  # Reserved / unused (UI LaneChangeHint no longer reads this). Kept to avoid churn.
-  active @0 :Bool;
-  laneChangeUiArrow @1 :Int8;
+struct CustomReserved0 @0x81c2f05a394cf4af {
 }
 
 # Published by navd for UI lane-change hints. Official NavInstruction unchanged.
@@ -28,6 +25,7 @@ struct NavLaneHintContext @0xaedffd8f31e7b55d {
   # Unique id for the current lane-intent maneuver (resets blinker / auto-record).
   maneuverId @3 :Text;
   # Fork / ramp coordinates (WGS84). Manual match and auto-record use these, not the car.
+  # fork coordinates; device rlog only, like navRoute
   hasManeuverLocation @4 :Bool;
   maneuverLatitude @5 :Float64;
   maneuverLongitude @6 :Float64;

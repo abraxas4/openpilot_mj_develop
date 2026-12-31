@@ -49,7 +49,8 @@ def _sanitize(state: LaneChangeHintState) -> LaneChangeHintState:
       distance_m = float(distance_m)
     if direction == 0 and not text:
       return LaneChangeHintState.inactive()
-    return LaneChangeHintState(direction, stage, text, distance_m)
+    maneuver_id = str(getattr(state, 'maneuver_id', '') or '')
+    return LaneChangeHintState(direction, stage, text, distance_m, maneuver_id)
   except Exception:
     return LaneChangeHintState.inactive()
 
@@ -61,6 +62,7 @@ class NavLaneChangeArrow(Widget):
     self._hint = hint if hint is not None else NavLaneAdvisor()
     self._alpha = FirstOrderFilter(0.0, 0.12, 1 / 60.0)
     self._blink_t0 = time.monotonic()
+    self._blink_key = None
     self._state = LaneChangeHintState.inactive()
     self._font = None
     self._font_sm = None
@@ -160,6 +162,14 @@ class NavLaneChangeArrow(Widget):
     self._update_state()
     st = self._state
 
+    large = st.stage == HintStage.large
+    if large:
+      if (st.maneuver_id, True) != self._blink_key:
+        self._blink_t0 = time.monotonic()
+        self._blink_key = (st.maneuver_id, True)
+    else:
+      self._blink_key = None
+
     # Text-only phase (stage none with guidance text).
     if st.text and st.stage == HintStage.none and st.direction != 0:
       self._alpha.update(0.0)
@@ -170,7 +180,6 @@ class NavLaneChangeArrow(Widget):
       self._alpha.update(0.0)
       return
 
-    large = st.stage == HintStage.large
     cluster_left, cy, _ = self._cluster_anchor(rect)
     size = LARGE_ARROW_SIZE if large else SMALL_ARROW_SIZE
     cx = cluster_left - ARROW_GAP - size * 0.5

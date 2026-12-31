@@ -1,5 +1,7 @@
 from pathlib import Path
 
+import pytest
+
 from openpilot.selfdrive.ui.onroad.lane_change_hint import (
   HINT_LARGE_WITHIN_M, HINT_START_MOTORWAY_M, HINT_START_NO_DATA_M, HintStage,
   LaneChangeHint, LaneChangeHintState, NavLaneAdvisor, maneuver_direction,
@@ -7,11 +9,19 @@ from openpilot.selfdrive.ui.onroad.lane_change_hint import (
 )
 
 
+class _Man:
+  def __init__(self, mtype, modifier, distance):
+    self.type = mtype
+    self.modifier = modifier
+    self.distance = distance
+
+
 class _Instr:
-  def __init__(self, mtype='fork', modifier='right', distance=800.0):
+  def __init__(self, mtype='fork', modifier='right', distance=800.0, all_maneuvers=None):
     self.maneuverType = mtype
     self.maneuverModifier = modifier
     self.maneuverDistance = distance
+    self.allManeuvers = all_maneuvers or []
 
 
 class _HintCtx:
@@ -276,6 +286,75 @@ class TestBlinkerStateMachine:
     st = advisor.state()
     assert st.direction == 1
     assert st.stage == HintStage.large
+
+
+class TestLookaheadAndBlink:
+  def test_all_maneuvers_lookahead(self):
+    mans = [
+      _Man('continue', 'straight', 200.0),
+      _Man('off ramp', 'right', 900.0),
+    ]
+    motorway = _HintCtx(is_motorway=True, maneuver_id='exit-a')
+    st = _advisor(
+      instruction=_Instr(mtype='continue', modifier='straight', distance=200.0, all_maneuvers=mans),
+      hint_ctx=motorway,
+    ).state()
+    assert st.stage == HintStage.small
+    assert st.distance_m == 900.0
+
+    surface = _HintCtx(is_motorway=False, maneuver_id='fork-a')
+    st = _advisor(
+      instruction=_Instr(mtype='continue', modifier='straight', distance=200.0, all_maneuvers=mans),
+      hint_ctx=surface,
+    ).state()
+    assert st.stage == HintStage.none
+    assert st.text == "직진 차로 중 가장 오른쪽으로"
+    assert st.distance_m == 900.0
+
+  def test_all_maneuvers_turn_first_inactive(self):
+    mans = [
+      _Man('turn', 'left', 100.0),
+      _Man('fork', 'right', 400.0),
+    ]
+    st = _advisor(
+      instruction=_Instr(mtype='turn', modifier='left', distance=100.0, all_maneuvers=mans),
+      hint_ctx=_HintCtx(),
+    ).state()
+    assert st.direction == 0
+    assert st.stage == HintStage.none
+
+  def test_state_carries_maneuver_id(self):
+    st = _advisor(
+      instruction=_Instr(distance=200.0),
+      hint_ctx=_HintCtx(maneuver_id='fork-xyz'),
+    ).state()
+    assert st.maneuver_id == 'fork-xyz'
+
+  def test_blink_resets_on_id_change(self):
+    pytest = __import__('pytest')
+    pytest.importorskip('raylib_nb')
+    import raylib_nb as rl
+    from unittest.mock import patch
+    from openpilot.selfdrive.ui.onroad.nav_lane_change_arrow import NavLaneChangeArrow
+
+    class _Fixed:
+      def __init__(self):
+        self.st = LaneChangeHintState(1, HintStage.large, "", 200.0, "id-a")
+
+      def state(self):
+        return self.st
+
+    hint = _Fixed()
+    arrow = NavLaneChangeArrow(hint=hint)
+    rect = rl.Rectangle(0, 0, 800, 480)
+    times = iter([10.0, 10.1, 20.0, 20.1])
+    with patch('openpilot.selfdrive.ui.onroad.nav_lane_change_arrow.time.monotonic', side_effect=lambda: next(times, 30.0)):
+      arrow._blink_t0 = 0.0
+      arrow._render(rect)
+      assert arrow._blink_t0 == 10.0
+      hint.st = LaneChangeHintState(1, HintStage.large, "", 180.0, "id-b")
+      arrow._render(rect)
+      assert arrow._blink_t0 == 20.0
 
 
 class TestControlsHasNoNav:

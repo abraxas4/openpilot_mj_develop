@@ -1,6 +1,8 @@
 """Synthetic Kakao directions tests — no real coordinates from production routes."""
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 import numpy as np
 
 from openpilot.selfdrive.navigation.kakao_directions import (
@@ -92,6 +94,10 @@ class TestTypeMapping:
     assert map_kakao_guide_type(7, '왼쪽에 고속도로 출구') == ('off ramp', 'left')
     assert map_kakao_guide_type(45, '왼쪽에 도시고속도로 입구') == ('on ramp', 'left')
     assert map_kakao_guide_type(10, '고속도로 입구') == ('on ramp', '')
+
+  def test_side_uses_last_occurrence(self):
+    assert map_kakao_guide_type(7, '왼쪽 차로 유지 후 오른쪽에 고속도로 출구') == ('off ramp', 'right')
+    assert map_kakao_guide_type(7, '오른쪽 차로 유지 후 왼쪽에 고속도로 출구') == ('off ramp', 'left')
 
 
 class TestGeometryDecode:
@@ -253,6 +259,83 @@ class TestMotorwaySegment:
     assert seg is not None
     assert seg >= 4000.0
 
+  def test_b2_intersection_name_not_entry(self):
+    guides = [
+      _guide('출발지', 0.0, 0.0, 0, 0, 100, '출발지', 0),
+      _guide('가상고속도로입구사거리', 0.01, 0.0, 200, 20, 2, '좌회전', 1),
+      _guide('', 0.02, 0.0, 600, 40, 6, '오른쪽 방향', -1),
+    ]
+    fork = kakao_response_to_steps(_kakao_route(guides))[-1]
+    assert kakao_motorway_segment(fork, fork['_provider']) == (False, None)
+
+    guides[1] = _guide('', 0.01, 0.0, 200, 20, 1, '가상고속도로 입구 방면으로 좌회전', 1)
+    fork = kakao_response_to_steps(_kakao_route(guides))[-1]
+    assert kakao_motorway_segment(fork, fork['_provider']) == (False, None)
+
+  @pytest.mark.parametrize('surface_type', [1, 3, 16, 32, 72])
+  def test_b3_turn_ends_segment(self, surface_type):
+    guides = [
+      _guide('출발지', 0.0, 0.0, 0, 0, 100, '출발지', 0),
+      _guide('', 0.01, 0.0, 200, 20, 45, '도시고속도로 입구', 1),
+      _guide('', 0.02, 0.0, 400, 30, 29, '12시 방향', 2),
+      _guide('가상교차', 0.03, 0.0, 300, 20, surface_type, '회전', 3),
+      _guide('', 0.04, 0.0, 500, 30, 6, '오른쪽 방향', -1),
+    ]
+    fork = kakao_response_to_steps(_kakao_route(guides))[-1]
+    assert kakao_motorway_segment(fork, fork['_provider']) == (False, None)
+
+  def test_b3_named_turn_ends_segment(self):
+    guides = [
+      _guide('출발지', 0.0, 0.0, 0, 0, 100, '출발지', 0),
+      _guide('', 0.01, 0.0, 200, 20, 45, '도시고속도로 입구', 1),
+      _guide('', 0.02, 0.0, 400, 30, 29, '12시 방향', 2),
+      _guide('가상교차', 0.03, 0.0, 300, 20, 2, '우회전', 3),
+      _guide('', 0.04, 0.0, 500, 30, 6, '오른쪽 방향', -1),
+    ]
+    fork = kakao_response_to_steps(_kakao_route(guides))[-1]
+    assert kakao_motorway_segment(fork, fork['_provider']) == (False, None)
+
+  @pytest.mark.parametrize('neutral', [15, 14, 84, 300, 86, 5])
+  def test_neutral_types_keep_segment(self, neutral):
+    guides = [
+      _guide('출발지', 0.0, 0.0, 0, 0, 100, '출발지', 0),
+      _guide('', 0.01, 0.0, 200, 20, 45, '도시고속도로 입구', 1),
+      _guide('', 0.02, 0.0, 400, 30, neutral, '통과', 2),
+      _guide('', 0.03, 0.0, 500, 30, 6, '오른쪽 방향', -1),
+    ]
+    fork = kakao_response_to_steps(_kakao_route(guides))[-1]
+    is_mw, seg = kakao_motorway_segment(fork, fork['_provider'])
+    assert is_mw is True
+    assert seg == 900.0
+
+  def test_jc_49_on_motorway(self):
+    guides = [
+      _guide('출발지', 0.0, 0.0, 0, 0, 100, '출발지', 0),
+      _guide('', 0.01, 0.0, 500, 30, 45, '도시고속도로 입구', 1),
+      _guide('', 0.03, 0.0, 3000, 120, 29, '12시 방향', 2),
+      _guide('', 0.04, 0.0, 800, 40, 49, '오른쪽 방향', -1),
+    ]
+    fork = kakao_response_to_steps(_kakao_route(guides))[-1]
+    assert kakao_motorway_segment(fork, fork['_provider']) == (True, 3800.0)
+
+  def test_49_without_entry_is_surface(self):
+    guides = [
+      _guide('출발지', 0.0, 0.0, 0, 0, 100, '출발지', 0),
+      _guide('', 0.02, 0.0, 800, 40, 49, '오른쪽 방향', -1),
+    ]
+    fork = kakao_response_to_steps(_kakao_route(guides))[-1]
+    assert kakao_motorway_segment(fork, fork['_provider']) == (False, None)
+
+  def test_entry_maneuver_while_on_motorway(self):
+    guides = [
+      _guide('출발지', 0.0, 0.0, 0, 0, 100, '출발지', 0),
+      _guide('', 0.01, 0.0, 500, 30, 45, '도시고속도로 입구', 1),
+      _guide('', 0.03, 0.0, 2000, 90, 29, '12시 방향', 2),
+      _guide('', 0.04, 0.0, 600, 30, 47, '오른쪽에 도시고속도로 입구', -1),
+    ]
+    entry = kakao_response_to_steps(_kakao_route(guides))[-1]
+    assert kakao_motorway_segment(entry, entry['_provider']) == (True, 2600.0)
+
 
 def _advisor_from_step(step, distance_m, *, maneuver_id, blinker_right=False, manual=None, params_store=None, step_idx=0):
   primary = step['bannerInstructions'][0]['primary']
@@ -314,7 +397,7 @@ def _advisor_from_step(step, distance_m, *, maneuver_id, blinker_right=False, ma
   return NavLaneAdvisor(params=_Params(), sm=_SM())
 
 
-class TestEndToEndKakaoHintScenarios:
+class TestAdvisorFromKakaoStep:
   def test_surface_fork_after_sagori_text_then_arrow(self):
     guides = [
       _guide('출발지', 0.0, 0.0, 0, 0, 100, '출발지', 0),

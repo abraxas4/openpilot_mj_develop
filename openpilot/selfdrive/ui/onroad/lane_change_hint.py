@@ -3,6 +3,10 @@
 LaneChangeHint returns (direction, stage) plus optional text / remaining distance.
 NavLaneAdvisor implements it from navInstruction + navLaneHintContext + Params.
 
+Lookahead: NavInstruction.allManeuvers is scanned with select_lane_hint_index
+so pass-through continue/notification steps do not hide a later fork/ramp.
+Older navd (empty allManeuvers) falls back to the current banner fields.
+
 Start-position rules (fork/merge/ramp only; same for left and right):
   - motorway: arrow from min(1000, motorway_segment_length) (or 1000 if length unknown)
   - surface with last-intersection (Mapbox): after that intersection, at most 1000 m
@@ -25,6 +29,10 @@ import abc
 from dataclasses import dataclass
 from enum import Enum
 
+from openpilot.selfdrive.navigation.lane_hint_target import (
+  is_lane_change_maneuver, maneuver_direction, select_lane_hint_index,
+)
+
 # Tunable constants (meters). Keep at top of this file for log-based retuning.
 HINT_START_MOTORWAY_M = 1000.0
 HINT_LARGE_WITHIN_M = 500.0
@@ -33,12 +41,6 @@ HINT_END_M = -8.0
 
 TEXT_RIGHTMOST = "직진 차로 중 가장 오른쪽으로"
 TEXT_LEFTMOST = "직진 차로 중 가장 왼쪽으로"
-
-_LEFT = {'left', 'slight left', 'sharp left', 'uturn'}
-_RIGHT = {'right', 'slight right', 'sharp right'}
-_LANE_CHANGE_TYPES = {
-  'merge', 'fork', 'off ramp', 'on ramp', 'ramp',
-}
 
 
 class HintStage(Enum):
@@ -53,26 +55,11 @@ class LaneChangeHintState:
   stage: HintStage
   text: str = ""
   distance_m: float | None = None
+  maneuver_id: str = ""
 
   @staticmethod
   def inactive() -> LaneChangeHintState:
     return LaneChangeHintState(0, HintStage.none)
-
-
-def is_lane_change_maneuver(maneuver_type: str) -> bool:
-  return (maneuver_type or '').strip().lower() in _LANE_CHANGE_TYPES
-
-
-def maneuver_direction(maneuver_type: str, maneuver_modifier: str) -> int:
-  mtype = (maneuver_type or '').strip().lower()
-  mod = (maneuver_modifier or '').strip().lower()
-  if mtype in ('arrive', 'depart') or not is_lane_change_maneuver(mtype):
-    return 0
-  if mod in _RIGHT:
-    return 1
-  if mod in _LEFT:
-    return -1
-  return 0
 
 
 def prepare_lane_text(direction: int, target_lane: int | None = None) -> str:
@@ -164,18 +151,22 @@ class NavLaneAdvisor(LaneChangeHint):
     if instruction is None:
       return LaneChangeHintState.inactive()
 
-    direction = maneuver_direction(instruction.maneuverType, instruction.maneuverModifier)
+    target = self._target(instruction)
+    if target is None:
+      return LaneChangeHintState.inactive()
+
+    direction = maneuver_direction(getattr(target, 'type', ''), getattr(target, 'modifier', ''))
     if direction == 0:
       return LaneChangeHintState.inactive()
 
     try:
-      maneuver_dist = float(instruction.maneuverDistance)
+      maneuver_dist = float(getattr(target, 'distance', 0.0))
     except (TypeError, ValueError):
       return LaneChangeHintState.inactive()
 
     ctx = self._read_hint_context(sm)
     maneuver_id = ctx['maneuver_id'] or (
-      f"{getattr(instruction, 'maneuverType', '')}|{getattr(instruction, 'maneuverModifier', '')}"
+      f"{getattr(target, 'type', '')}|{getattr(target, 'modifier', '')}"
     )
     if maneuver_id != self._maneuver_id:
       self._reset_passage_state(maneuver_id)
@@ -232,6 +223,7 @@ class NavLaneAdvisor(LaneChangeHint):
         stage=HintStage.none,
         text=prepare_lane_text(direction, target_lane),
         distance_m=maneuver_dist,
+        maneuver_id=maneuver_id,
       )
 
     # Surface / unknown intersections: text from 1000 m down to arrow_start.
@@ -241,6 +233,7 @@ class NavLaneAdvisor(LaneChangeHint):
         stage=HintStage.none,
         text=prepare_lane_text(direction, target_lane),
         distance_m=maneuver_dist,
+        maneuver_id=maneuver_id,
       )
 
     if maneuver_dist > arrow_start:
@@ -253,6 +246,7 @@ class NavLaneAdvisor(LaneChangeHint):
         stage=HintStage.small,
         text="",
         distance_m=maneuver_dist,
+        maneuver_id=maneuver_id,
       )
 
     stage = HintStage.large if maneuver_dist <= HINT_LARGE_WITHIN_M else HintStage.small
@@ -261,7 +255,27 @@ class NavLaneAdvisor(LaneChangeHint):
       stage=stage,
       text="",
       distance_m=maneuver_dist,
+      maneuver_id=maneuver_id,
     )
+
+  def _target(self, instruction):
+    """Maneuver to display: lookahead on allManeuvers, else current banner fields."""
+    try:
+      mans = list(getattr(instruction, 'allManeuvers', None) or [])
+    except Exception:
+      mans = []
+    if mans:
+      i = select_lane_hint_index(mans)
+      if i is None:
+        return None
+      return mans[i]
+
+    class _Fallback:
+      type = getattr(instruction, 'maneuverType', '')
+      modifier = getattr(instruction, 'maneuverModifier', '')
+      distance = getattr(instruction, 'maneuverDistance', 0.0)
+
+    return _Fallback()
 
   def _read_hint_context(self, sm) -> dict:
     empty = {
@@ -325,7 +339,7 @@ class NavLaneAdvisor(LaneChangeHint):
     if not ctx.get('has_location'):
       return
     from openpilot.selfdrive.navigation.lane_hint_manual import auto_record_passage
-    recorded = auto_record_passage(
+    auto_record_passage(
       params,
       latitude=ctx['latitude'],
       longitude=ctx['longitude'],
@@ -334,5 +348,3 @@ class NavLaneAdvisor(LaneChangeHint):
     )
     # Mark seen even if deduped against an existing entry, so we don't retry every frame.
     self._auto_recorded_ids.add(maneuver_id)
-    if not recorded:
-      return

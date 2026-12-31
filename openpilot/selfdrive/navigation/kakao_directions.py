@@ -111,9 +111,13 @@ def map_kakao_guide_type(guide_type: int, guidance: str = '') -> tuple[str, str]
   mtype, mmod = KAKAO_GUIDE_TYPE_MAP.get(int(guide_type), ('continue', 'straight'))
   if int(guide_type) in _UNDIRECTED_SIDE_TYPES and not mmod:
     text = guidance or ''
-    if '오른쪽' in text:
+    # Last side word wins: Korean places 왼쪽/오른쪽 just before 출구/입구.
+    ri, li = text.rfind('오른쪽'), text.rfind('왼쪽')
+    if ri < 0 and li < 0:
+      pass
+    elif ri > li:
       mmod = 'right'
-    elif '왼쪽' in text:
+    else:
       mmod = 'left'
   return mtype, mmod
 
@@ -231,7 +235,6 @@ def kakao_response_to_steps(payload: dict[str, Any]) -> list[dict[str, Any]]:
             for g in guides[: i + 1]
             if isinstance(g, dict)
           ],
-          'approach_road_names': [str(r.get('name') or '') for r in road_slice],
         },
       }
       steps.append(step)

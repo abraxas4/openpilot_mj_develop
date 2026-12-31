@@ -11,37 +11,37 @@ When last intersection is None: UI uses text from 1000→arrow_start, then arrow
 (arrow_start = manual or 300 m default).
 
 Kakao limitations (honest):
-  - Does NOT treat named prior guides (사거리/…) as last intersection —
+  - Does NOT treat named prior guides as last intersection —
     Kakao omits pass-through intersections, so that would over-trigger 1000 m.
-  - Motorway only when a prior expressway/IC ENTRY starts a continuous segment
-    ending at the fork, OR the maneuver itself is an EXIT (driver is on MW).
-  - ENTRY maneuvers (surface → expressway) are NOT motorway.
+  - Entry is Kakao type only (10-12, 45-49). No name/guidance text matching.
+  - Motorway segment runs from the latest prior ENTRY to the maneuver, and
+    ends at an EXIT or a surface-only guide (turn / rotary / side road).
+  - An EXIT maneuver is motorway even without a found entry (driver is on MW);
+    length unknown then starts the arrow at 1000 m.
+  - An ENTRY maneuver reached from surface roads is not motorway.
+  - Kakao roads[] have no road class. An expressway that ends with no exit,
+    turn, or side-road guide cannot be detected.
+  - The motorway walk is per Kakao section. A reroute that starts already on
+    the expressway sees no entry, so forks get the surface treatment.
 Mapbox: traffic_signal only; never infers motorway from classes.
+  Last intersection is computed only inside the target step.
 """
 from __future__ import annotations
 
 import abc
 import math
-import re
 from dataclasses import dataclass
 
 import numpy as np
 
 from openpilot.selfdrive.navigation.route import along_path
 
-# Road / guidance text that suggests motorway or city expressway (name matching).
-_MOTORWAY_RE = re.compile(
-  r'(고속도로|도시고속도로|고속화도로|도시고속|자동차전용)'
-)
-# Guidance that indicates entering an expressway / IC (starts a MW segment).
-_ENTRY_GUIDANCE_RE = re.compile(
-  r'(고속도로\s*입구|도시고속도로\s*입구|고속화도로\s*입구|IC\s*입구|입구)'
-)
-
-# Kakao guide types: expressway / city-expressway ENTRY (start of MW segment when PRIOR).
+# Kakao guide types: expressway / city-expressway ENTRY (type only; no text).
 _KAKAO_ENTRY_TYPES = {10, 11, 12, 45, 46, 47, 48, 49}
 # EXIT at the maneuver itself ⇒ driver is on the expressway.
 _KAKAO_EXIT_TYPES = {7, 8, 9, 42, 43, 44}
+# Surface-only guides: cannot occur on an expressway, so they end the segment.
+_KAKAO_SURFACE_TYPES = {1, 2, 3, 16, 17, *range(30, 42), *range(70, 82)}
 
 
 @dataclass(frozen=True)
@@ -91,10 +91,11 @@ class KakaoIntersectionDistanceProvider(IntersectionDistanceProvider):
   """Kakao motorway-segment hints; last intersection always unknown.
 
   Can detect:
-    - Motorway when a prior ENTRY (types 10-12/45-49 or entry guidance) starts a
-      continuous segment ending at the fork; segment length = entry→fork.
+    - Motorway when a prior ENTRY type starts a continuous segment ending at
+      the fork; segment length = entry→fork.
     - Motorway for EXIT maneuvers (7-9/42-44) even without a found entry
       (driver is on the expressway); segment length when a prior entry exists.
+    - Surface types (turns, rotaries, side roads) end the segment.
 
   Cannot detect:
     - Last intersection distance (Kakao skips pass-through junctions)
@@ -211,36 +212,20 @@ def _maneuver_id(step_idx, pose: tuple[float, float, float] | None, step: dict) 
   if pose is None:
     return f"{idx}:{mtype}"
   lat, lon, _ = pose
-  return f"{idx}:{lon:.5f},{lat:.5f}:{mtype}"
-
-
-def _is_kakao_entry_guide(guide: dict) -> bool:
-  t = int(guide.get('type') or 0)
-  if t in _KAKAO_ENTRY_TYPES:
-    return True
-  text = f"{guide.get('name') or ''} {guide.get('guidance') or ''}"
-  # Require expressway-ish wording so plain '입구' on surface doesn't start a segment.
-  if _MOTORWAY_RE.search(text) and _ENTRY_GUIDANCE_RE.search(text):
-    return True
-  if re.search(r'(고속도로|도시고속도로|고속화도로).{0,8}입구|입구.{0,8}(고속도로|도시고속도로)', text):
-    return True
-  return False
-
-
-def _is_kakao_exit_type(guide_type: int) -> bool:
-  return int(guide_type) in _KAKAO_EXIT_TYPES
-
-
-def _is_kakao_entry_type(guide_type: int) -> bool:
-  return int(guide_type) in _KAKAO_ENTRY_TYPES
+  # Coordinate-based so a reroute toward the same fork keeps the id.
+  return f"{lon:.5f},{lat:.5f}:{mtype}"
 
 
 def kakao_motorway_segment(step: dict, meta: dict) -> tuple[bool, float | None]:
   """Return (is_motorway, segment_length_m_or_None).
 
-  Segment = continuous expressway from the most recent prior ENTRY to this
-  maneuver, broken by any EXIT in between. Entry types at the maneuver itself
-  are NOT motorway (surface approach). Exit types at the maneuver ARE motorway.
+  Walk prior guides by Kakao type only:
+    ENTRY  10-12, 45-49 → start/refresh the segment
+    EXIT   7-9, 42-44   → end the segment
+    SURFACE 1,2,3,16,17,30-41,70-81 → end the segment
+    else neutral
+  At the maneuver: EXIT is motorway (seg if still on MW, else None);
+  otherwise motorway only while on_mw.
   """
   meta = meta or {}
   maneuver_guide = meta.get('maneuver_guide') or {}
@@ -248,34 +233,28 @@ def kakao_motorway_segment(step: dict, meta: dict) -> tuple[bool, float | None]:
   mtype = int(maneuver_guide.get('type') or 0)
   step_dist = float(step.get('distance') or maneuver_guide.get('distance') or 0.0)
 
-  # Walk prior guides: track last entry cum-distance while still on MW.
   cum = 0.0
   last_entry_cum: float | None = None
   on_mw = False
   for g in prior:
     cum += float(g.get('distance') or 0.0)
     gt = int(g.get('type') or 0)
-    if _is_kakao_entry_guide(g):
+    if gt in _KAKAO_ENTRY_TYPES:
       last_entry_cum = cum
       on_mw = True
-    elif _is_kakao_exit_type(gt):
+    elif gt in _KAKAO_EXIT_TYPES or gt in _KAKAO_SURFACE_TYPES:
       on_mw = False
       last_entry_cum = None
 
   total_to_maneuver = cum + step_dist
+  seg = None
+  if last_entry_cum is not None:
+    seg = float(max(0.0, total_to_maneuver - last_entry_cum))
 
-  if _is_kakao_exit_type(mtype):
-    if last_entry_cum is not None:
-      return True, float(max(0.0, total_to_maneuver - last_entry_cum))
-    return True, None  # on MW; length unknown → UI uses 1000 m
-
-  if _is_kakao_entry_type(mtype):
-    # Surface → expressway entry: not motorway (avoid 1000 m into right-turn-only).
-    return False, None
-
-  # Fork / merge / other: only motorway if still on a continuous entry segment.
-  if on_mw and last_entry_cum is not None:
-    return True, float(max(0.0, total_to_maneuver - last_entry_cum))
+  if mtype in _KAKAO_EXIT_TYPES:
+    return True, seg if on_mw else None
+  if on_mw:
+    return True, seg
   return False, None
 
 
