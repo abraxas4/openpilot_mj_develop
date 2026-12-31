@@ -192,6 +192,72 @@
 </div>
 
 <!-- ============================================ -->
+<!-- nav_assist 2026-12-31 -->
+<!-- ============================================ -->
+<div class="section">
+  <h2>nav_assist (2026-12-31)</h2>
+  <p>내비 안내, 차로 힌트, 자동 차로 변경, 회전 보조를 <code>openpilot/selfdrive/nav_assist/</code>로 모음.</p>
+
+  <div class="feature">
+    <h3><span class="tag tag-ctrl">nav</span> 패키지 리팩터</h3>
+    <div class="detail">
+      <ul>
+        <li>프로세스별 hook: navd, mapsd, modeld, controlsd, UI, manager</li>
+        <li>공식 navd Mapbox 요청 블록은 유지</li>
+        <li><code>NavTurnAssist</code>는 <code>turn/assist.py</code> 한 모듈. 분할은 아직 안 함</li>
+      </ul>
+    </div>
+    <div class="files">
+      <span class="file">openpilot/selfdrive/nav_assist/README.md</span>
+    </div>
+  </div>
+
+  <div class="feature">
+    <h3><span class="tag tag-ctrl">nav</span> 회전 ALC</h3>
+    <div class="detail">
+      <ul>
+        <li>키: <code>AutoLaneChangeEnabled</code>. 기본 꺼짐. manager 시작 시 지움</li>
+        <li>좌회전, 우회전, U턴만. 300 m에서 150 m 사이</li>
+        <li>한 기동 id에 한 번</li>
+        <li>로터리, 도착, 이미 가장 바깥 차로에서는 안 함</li>
+        <li>실제 방향지시등은 켜지 않음</li>
+      </ul>
+    </div>
+    <div class="files">
+      <span class="file">openpilot/selfdrive/nav_assist/alc/nav_advisor.py</span>
+    </div>
+  </div>
+
+  <div class="feature">
+    <h3><span class="tag tag-ctrl">nav</span> NavTurnAssist</h3>
+    <div class="detail">
+      <ul>
+        <li>키: <code>NavTurnAssistEnabled</code>. 기본 켜짐</li>
+        <li>controlsd에서 <code>clip_curvature</code> 전에 적용</li>
+        <li>경로의 굽힘만 따름. 같은 방향 운전자 조향을 반대로 밀지 않음</li>
+        <li>저속에서는 차량 곡률 허용치를 그대로 씀</li>
+      </ul>
+    </div>
+    <div class="files">
+      <span class="file">openpilot/selfdrive/nav_assist/turn/assist.py</span>
+      <span class="file">openpilot/selfdrive/nav_assist/controlsd_hook.py</span>
+    </div>
+  </div>
+
+  <div class="feature">
+    <h3><span class="tag tag-infra">nav</span> merge-ease 정리 <code>93d3a9553</code></h3>
+    <div class="detail">
+      <ul>
+        <li>navd 공식 경로 요청 블록 복원</li>
+        <li>controlsd clip과 lat_delay 순서 복원</li>
+        <li>패키지 안 import 층 고정</li>
+        <li>경로 생성 시간 테스트는 기본 실행에서 제외</li>
+      </ul>
+    </div>
+  </div>
+</div>
+
+<!-- ============================================ -->
 <!-- 3. Lateral path / 90deg -->
 <!-- ============================================ -->
 <div class="section">

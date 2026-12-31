@@ -66,6 +66,10 @@
     <div class="title">90도 외길에서 스티어링이 덜 도는 이유</div>
     <div class="desc">가까운 코너만 저속 경로 조향 / 먼 15 m UI는 action 유지 / 고속 +20%</div>
   </a>
+  <a class="card" href="mj_low_speed_steering.md">
+    <div class="title">저속 코너 횡저크 12.0</div>
+    <div class="desc">LOW_SPEED_MAX_LAT_JERK 8.0 → 12.0. PATH_NEAR_TURN_MIN 0.08 유지</div>
+  </a>
   <a class="card" href="traffic_light_speed_limit_check_byGrok.html">
     <div class="title">신호등·제한속도 인식 점검</div>
     <div class="desc">Experimental Mode 로그 분석</div>
@@ -99,6 +103,49 @@
     <div class="desc">2026-07-11</div>
   </a>
 </div>
+
+<h2>nav_assist 클래스 다이어그램</h2>
+<p class="sub">2026-12-31. 리팩터 이후 설계. 그림 파일은 이 폴더에 나중에 둔다.</p>
+<ul class="sub">
+  <li>패키지: <code>openpilot/selfdrive/nav_assist/</code></li>
+  <li>upstream은 프로세스별 hook만 import</li>
+  <li><code>NavTurnAssist</code>는 아직 <code>turn/assist.py</code> 한 모듈. 7단계 분할은 아직 안 함</li>
+  <li>토글: <code>NavLateralAssistEnabled</code>, <code>AutoLaneChangeEnabled</code>, <code>NavTurnAssistEnabled</code></li>
+</ul>
+<div class="grid">
+  <a class="card" href="2026-12-31-2110---UML-classdiagram-nav_assist-Claude.png">
+    <div class="title">한 장 개요</div>
+    <div class="desc">위에서 아래로 번호 단계</div>
+  </a>
+  <a class="card" href="2026-12-31-2101---UML-classdiagram-nav_assist-1-개요.png">
+    <div class="title">1. 개요</div>
+    <div class="desc">nav_assist 전체</div>
+  </a>
+  <a class="card" href="2026-12-31-2101---UML-classdiagram-nav_assist-2-navd.png">
+    <div class="title">2. navd</div>
+    <div class="desc">경로와 navd hook</div>
+  </a>
+  <a class="card" href="2026-12-31-2101---UML-classdiagram-nav_assist-3-modeld.png">
+    <div class="title">3. modeld</div>
+    <div class="desc">차로 변경 hook</div>
+  </a>
+  <a class="card" href="2026-12-31-2101---UML-classdiagram-nav_assist-4-controlsd.png">
+    <div class="title">4. controlsd</div>
+    <div class="desc">NavTurnAssist. clip 전에 적용</div>
+  </a>
+  <a class="card" href="2026-12-31-2101---UML-classdiagram-nav_assist-5-ui.png">
+    <div class="title">5. UI</div>
+    <div class="desc">오버레이와 설정</div>
+  </a>
+</div>
+<p class="sub">
+  <img src="2026-12-31-2110---UML-classdiagram-nav_assist-Claude.png" alt="nav_assist 한 장 개요" style="max-width:100%;margin:8px 0;">
+  <img src="2026-12-31-2101---UML-classdiagram-nav_assist-1-개요.png" alt="nav_assist 개요" style="max-width:100%;margin:8px 0;">
+  <img src="2026-12-31-2101---UML-classdiagram-nav_assist-2-navd.png" alt="nav_assist navd" style="max-width:100%;margin:8px 0;">
+  <img src="2026-12-31-2101---UML-classdiagram-nav_assist-3-modeld.png" alt="nav_assist modeld" style="max-width:100%;margin:8px 0;">
+  <img src="2026-12-31-2101---UML-classdiagram-nav_assist-4-controlsd.png" alt="nav_assist controlsd" style="max-width:100%;margin:8px 0;">
+  <img src="2026-12-31-2101---UML-classdiagram-nav_assist-5-ui.png" alt="nav_assist UI" style="max-width:100%;margin:8px 0;">
+</p>
 
 <footer>abraxas4/openpilot_mj_develop &middot; docs_abraxas4</footer>
 </div>
