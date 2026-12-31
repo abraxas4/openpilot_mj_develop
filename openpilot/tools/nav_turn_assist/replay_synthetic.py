@@ -13,7 +13,7 @@ import sys
 import numpy as np
 
 from openpilot.common.realtime import DT_CTRL
-from openpilot.selfdrive.controls.lib.nav_turn_assist import RouteCurvatureProfile, curvature_allowance
+from openpilot.selfdrive.nav_assist.turn.assist import RouteCurvatureProfile, curvature_allowance
 from openpilot.selfdrive.controls.tests.test_nav_turn_assist import _MapSM, _VM, _assist_on_corner, _corner
 
 

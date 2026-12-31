@@ -8,7 +8,7 @@ from unittest.mock import MagicMock, patch
 import numpy as np
 
 from openpilot.common.realtime import DT_CTRL
-from openpilot.selfdrive.controls.lib.nav_turn_assist import NavTurnAssist, cycle_work
+from openpilot.selfdrive.nav_assist.turn.assist import NavTurnAssist, cycle_work
 from openpilot.selfdrive.nav_assist.routing.kakao import kakao_response_to_steps
 from openpilot.selfdrive.navigation.navd import RouteEngine
 from openpilot.selfdrive.navigation.route import METERS_PER_DEGREE, cumulative_distance

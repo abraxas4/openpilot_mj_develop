@@ -13,7 +13,7 @@ from openpilot.common.swaglog import cloudlog
 from opendbc.car.car_helpers import interfaces
 from opendbc.car.vehicle_model import VehicleModel
 from openpilot.selfdrive.controls.lib.drive_helpers import PathSteerHelper, clip_curvature
-from openpilot.selfdrive.controls.lib.nav_turn_assist import NavTurnAssist, apply_nav_turn_assist
+from openpilot.selfdrive.nav_assist.turn.assist import NavTurnAssist, apply_nav_turn_assist
 from openpilot.selfdrive.controls.lib.latcontrol import LatControl
 from openpilot.selfdrive.controls.lib.latcontrol_pid import LatControlPID
 from openpilot.selfdrive.controls.lib.latcontrol_angle import LatControlAngle, STEER_ANGLE_SATURATION_THRESHOLD

@@ -9,7 +9,7 @@ import pytest
 
 from openpilot.common.realtime import DT_CTRL
 from openpilot.selfdrive.controls.lib.drive_helpers import scheduled_lat_accel_limit, scheduled_max_curvature
-from openpilot.selfdrive.controls.lib.nav_turn_assist import (
+from openpilot.selfdrive.nav_assist.turn.assist import (
   FULL_READY_CYCLES, MAX_CYCLE_WORK_PEAK, PARAM_CACHE_FRAMES, WINDOW_AHEAD_M, WINDOW_READY_CYCLES,
   AlongTrackEstimator, DriverIntent, NavTurnAssist, RouteCurvatureProfile, _RouteBuild,
   curvature_allowance, cycle_work, driver_intent_curvature, heading_taper_scale, low_speed_blend,
@@ -568,7 +568,7 @@ def test_param_read_failure_defaults_on():
 @pytest.mark.parametrize('kind,km', [('straight', 50.0), ('straight', 300.0), ('noisy', 50.0), ('noisy', 300.0)])
 def test_route_build_cycle_stays_under_1ms(kind, km):
   import time
-  from openpilot.selfdrive.controls.lib.nav_turn_assist import reset_cycle_work
+  from openpilot.selfdrive.nav_assist.turn.assist import reset_cycle_work
   coords = _noisy_coords(km) if kind == 'noisy' else _straight_coords(km)
   route = SimpleNamespace(coordinates=coords)
   build = _RouteBuild()
@@ -693,7 +693,7 @@ def test_window_ready_before_full_route():
   build.observe(SimpleNamespace(coordinates=coords))
   build.set_fix(coords[0].longitude, coords[0].latitude)
   cycles = 0
-  from openpilot.selfdrive.controls.lib.nav_turn_assist import reset_cycle_work
+  from openpilot.selfdrive.nav_assist.turn.assist import reset_cycle_work
   while not build.profile.ready and cycles < WINDOW_READY_CYCLES:
     reset_cycle_work()
     build.step()
@@ -711,7 +711,7 @@ def test_window_ready_before_full_route():
 
 
 def _build_until(build, predicate, limit=2000):
-  from openpilot.selfdrive.controls.lib.nav_turn_assist import reset_cycle_work
+  from openpilot.selfdrive.nav_assist.turn.assist import reset_cycle_work
   cycles = 0
   while not predicate() and cycles < limit:
     reset_cycle_work()
@@ -752,7 +752,7 @@ def test_window_builds_route_tail():
 
 
 def test_shorter_reroute_resets_window_scan():
-  from openpilot.selfdrive.controls.lib.nav_turn_assist import reset_cycle_work
+  from openpilot.selfdrive.nav_assist.turn.assist import reset_cycle_work
   route_a = _straight_coords(8.0)
   build = _RouteBuild()
   build.observe(SimpleNamespace(coordinates=route_a))
@@ -783,7 +783,7 @@ def test_reroute_reuses_unchanged_prefix():
   build = _RouteBuild()
   build.observe(SimpleNamespace(coordinates=coords))
   cycles = 0
-  from openpilot.selfdrive.controls.lib.nav_turn_assist import reset_cycle_work
+  from openpilot.selfdrive.nav_assist.turn.assist import reset_cycle_work
   while not build.profile.ready and cycles < WINDOW_READY_CYCLES:
     reset_cycle_work()
     build.step()

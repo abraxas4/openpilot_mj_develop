@@ -1,7 +1,7 @@
 """controlsd NavTurnAssist exception isolation."""
 from types import SimpleNamespace
 
-from openpilot.selfdrive.controls.lib.nav_turn_assist import apply_nav_turn_assist
+from openpilot.selfdrive.nav_assist.turn.assist import apply_nav_turn_assist
 
 
 class _Boom:
@@ -15,7 +15,7 @@ class _Boom:
 
 def test_nav_turn_assist_exception_passes_curvature_and_latches(monkeypatch):
   logs = []
-  monkeypatch.setattr('openpilot.selfdrive.controls.lib.nav_turn_assist.cloudlog.exception', lambda msg: logs.append(msg))
+  monkeypatch.setattr('openpilot.selfdrive.nav_assist.turn.assist.cloudlog.exception', lambda msg: logs.append(msg))
   holder = SimpleNamespace(
     nav_turn_assist=_Boom(),
     _nav_turn_assist_latched=False,
