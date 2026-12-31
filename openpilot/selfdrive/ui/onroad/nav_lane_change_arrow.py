@@ -15,6 +15,7 @@ from openpilot.selfdrive.ui import UI_BORDER_SIZE
 from openpilot.selfdrive.ui.onroad.lane_change_hint import (
   HintStage, LaneChangeHint, LaneChangeHintState, NavLaneAdvisor,
 )
+from openpilot.selfdrive.ui.onroad.nav_arrow_geometry import chevron_polygons
 from openpilot.selfdrive.ui.onroad.nav_control_switches import SWITCHES_WIDTH
 from openpilot.selfdrive.ui.onroad.nav_destination_button import BTN_SIZE, MARGIN
 from openpilot.system.ui.lib.application import FontWeight, gui_app
@@ -104,28 +105,11 @@ class NavLaneChangeArrow(Widget):
   def _draw_chevron(self, cx: float, cy: float, size: float, direction: int, alpha: int) -> None:
     if alpha < 2 or direction == 0:
       return
-    arrow_h = size
-    arrow_w = size * 0.72
-    if direction < 0:
-      tip_x = cx - arrow_w * 0.55
-      base_x = cx + arrow_w * 0.35
-    else:
-      tip_x = cx + arrow_w * 0.55
-      base_x = cx - arrow_w * 0.35
-    p_tip = rl.Vector2(tip_x, cy)
-    p_top = rl.Vector2(base_x, cy - arrow_h * 0.5)
-    p_bot = rl.Vector2(base_x, cy + arrow_h * 0.5)
-    notch = arrow_w * 0.28
-    p_in = rl.Vector2(base_x - math.copysign(notch, direction), cy)
     fill = rl.Color(ARROW_COLOR.r, ARROW_COLOR.g, ARROW_COLOR.b, alpha)
     outline = rl.Color(ARROW_OUTLINE.r, ARROW_OUTLINE.g, ARROW_OUTLINE.b, min(220, alpha))
-    outer = [
-      rl.Vector2(tip_x + math.copysign(10.0, -direction), cy),
-      rl.Vector2(base_x + math.copysign(8.0, direction), cy - arrow_h * 0.55),
-      rl.Vector2(base_x + math.copysign(8.0, direction), cy + arrow_h * 0.55),
-    ]
-    rl.draw_triangle_fan(outer, len(outer), outline)
-    rl.draw_triangle_fan([p_tip, p_top, p_in, p_bot], 4, fill)
+    outline_pts, fill_pts = chevron_polygons(cx, cy, size, direction)
+    rl.draw_triangle_fan([rl.Vector2(x, y) for x, y in outline_pts], len(outline_pts), outline)
+    rl.draw_triangle_fan([rl.Vector2(x, y) for x, y in fill_pts], len(fill_pts), fill)
 
   def _format_distance(self, distance_m: float | None) -> str:
     if distance_m is None:

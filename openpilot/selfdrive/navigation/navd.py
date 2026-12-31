@@ -5,6 +5,7 @@ import openpilot.cereal.messaging as messaging
 from openpilot.common.params import Params
 from openpilot.common.realtime import Ratekeeper
 from openpilot.common.swaglog import cloudlog
+from openpilot.selfdrive.navigation.dead_reckoning import RouteDeadReckoning, car_speed_sample
 from openpilot.selfdrive.navigation.helpers import latest_gps_source
 from openpilot.selfdrive.navigation.lane_hint_geometry import (
   AutoIntersectionDistanceProvider, apply_lane_hint_route_info,
@@ -55,6 +56,10 @@ class RouteEngine:
     # Kakao first, Mapbox/comma proxy fallback. Intersection provider auto-dispatches by step tag.
     self.routing = routing if routing is not None else select_routing_provider(self.params)
     self._lane_hint_provider = AutoIntersectionDistanceProvider()
+    self.dead_reckoning = RouteDeadReckoning(REROUTE_DISTANCE)
+    self._dr_route = None
+    self._last_fix_key = None
+    self._dr_state = 'off'  # off / active / hold
 
   def update(self):
     self.sm.update(0)
@@ -66,6 +71,7 @@ class RouteEngine:
     route = self.route
     try:
       self.recompute_route(gps_ok=source is not None)
+      self.dead_reckon(source)
       self.send_instruction()
     except Exception:
       cloudlog.exception("navd.failed_to_compute")
@@ -122,6 +128,56 @@ class RouteEngine:
     self.step_idx = 0
     provider = getattr(self.routing, 'last_provider_name', None) or getattr(self.routing, 'name', '?')
     cloudlog.warning(f"Route ready via {provider}: {len(self.route)} steps")
+
+  def dead_reckon(self, source):
+    """Advance last_position along the route while the GPS fix is stale. Never blocks send_instruction."""
+    try:
+      if self.route is not self._dr_route:
+        self.dead_reckoning.set_route(self.route_geometry)
+        self._dr_route = self.route
+        self._last_fix_key = None
+        if self._dr_state != 'off':
+          self._dr_state = 'off'
+
+      if source is not None and self.step_idx is not None and self.last_position is not None:
+        key = (source, self.sm.logMonoTime[source])
+        if key != self._last_fix_key:
+          self._last_fix_key = key
+          t = float(self.sm.logMonoTime[source]) * 1e-9
+          traveled = self.dead_reckoning.traveled_m
+          correction = self.dead_reckoning.on_fix(t, self.last_position, self.step_idx)
+          if self._dr_state != 'off':
+            cloudlog.event(
+              "navd.dead_reckoning",
+              status="recovered",
+              traveled_m=round(traveled, 1),
+              correction_m=None if correction is None else round(correction, 1),
+            )
+            self._dr_state = 'off'
+
+      sample = car_speed_sample(self.sm)
+      if sample is not None:
+        self.dead_reckoning.on_speed(*sample)
+
+      if source is None and self.step_idx is not None:
+        pose = self.dead_reckoning.estimate()
+        # No integrated travel means no speed samples (or the car is stopped): keep the last fix.
+        if pose is not None and self.dead_reckoning.traveled_m > 0.0:
+          lon, lat, bearing = pose
+          self.last_position = (lon, lat)
+          self.last_bearing = bearing
+          if self._dr_state != 'active':
+            cloudlog.event("navd.dead_reckoning", status="active")
+            self._dr_state = 'active'
+        elif self._dr_state == 'active':
+          cloudlog.event("navd.dead_reckoning", status="hold", traveled_m=round(self.dead_reckoning.traveled_m, 1))
+          self._dr_state = 'hold'
+    except Exception:
+      cloudlog.exception("navd.dead_reckoning_failed")
+      self.dead_reckoning.set_route(None)
+      self._dr_route = None
+      self._last_fix_key = None
+      self._dr_state = 'off'
 
   def send_instruction(self):
     msg = messaging.new_message('navInstruction', valid=True)
@@ -226,7 +282,7 @@ class RouteEngine:
 
 def main():
   pm = messaging.PubMaster(['navInstruction', 'navRoute', 'navLaneHintContext'])
-  sm = messaging.SubMaster(['gpsLocation', 'gpsLocationExternal'])
+  sm = messaging.SubMaster(['gpsLocation', 'gpsLocationExternal', 'carState'])
 
   rk = Ratekeeper(1.0)
   route_engine = RouteEngine(sm, pm)
