@@ -950,6 +950,8 @@ class _RouteBuild:
     self._scan_i = 0
     self._scan_best_i = 0
     self._scan_best_d = 1e18
+    self._window_i0 = 0
+    self._window_i1 = 0
     self.last_step_s = 0.0
     self._prev_coords = []
 
@@ -1064,6 +1066,8 @@ class _RouteBuild:
           self.last_step_s = time.perf_counter() - started
           return
         i0, i1, s0 = self._window_span()
+        self._window_i0 = i0
+        self._window_i1 = i1
         self._builder = _ProfileBuilder(self.local_x[i0:i1], self.local_y[i0:i1], s_offset=s0)
       if self._builder is not None and not self._builder.done:
         remain = deadline - time.perf_counter()
@@ -1096,11 +1100,13 @@ class _RouteBuild:
     self._scan_best_i = 0
     self._scan_best_d = 1e18
     self._fix_xy = None
+    self._window_i0 = 0
+    self._window_i1 = 0
 
   def _window_is_full(self) -> bool:
     if self._raw_s is None or self._len_i < self.local_n:
       return False
-    return float(self._raw_s[-1]) <= WINDOW_AHEAD_M + WINDOW_BEHIND_M
+    return self._window_i0 == 0 and self._window_i1 >= self.local_n
 
   def _advance_window_scan(self, deadline: float) -> bool:
     if self._fix_xy is None or self._raw_s is None:

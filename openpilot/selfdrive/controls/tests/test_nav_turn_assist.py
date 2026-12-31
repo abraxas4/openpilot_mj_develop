@@ -710,6 +710,47 @@ def test_window_ready_before_full_route():
   assert cycles <= FULL_READY_CYCLES
 
 
+def _build_until(build, predicate, limit=2000):
+  from openpilot.selfdrive.controls.lib.nav_turn_assist import reset_cycle_work
+  cycles = 0
+  while not predicate() and cycles < limit:
+    reset_cycle_work()
+    build.step()
+    cycles += 1
+  return cycles
+
+
+def test_window_covers_start_before_complete():
+  coords = _straight_coords(3.1)
+  build = _RouteBuild()
+  build.observe(SimpleNamespace(coordinates=coords))
+  mid = coords[len(coords) // 2]
+  build.set_fix(mid.longitude, mid.latitude)
+  _build_until(build, lambda: build.profile.ready)
+  assert build.profile.ready
+  # The car is 1.5 km along, so the first window starts after s=0.
+  assert float(build.profile.built_lo) > 100.0
+  assert not build.profile.complete
+  _build_until(build, lambda: build.profile.complete)
+  assert build.profile.complete
+  assert float(build.profile.s[0]) == 0.0
+  assert float(build.profile.built_lo) == 0.0
+
+
+def test_window_builds_route_tail():
+  coords = _straight_coords(3.15)
+  build = _RouteBuild()
+  build.observe(SimpleNamespace(coordinates=coords))
+  build.set_fix(coords[0].longitude, coords[0].latitude)
+  _build_until(build, lambda: build.profile.ready)
+  assert build.profile.ready
+  assert float(build.profile.built_hi) < 3100.0
+  assert not build.profile.complete
+  _build_until(build, lambda: build.profile.complete)
+  assert build.profile.complete
+  assert float(build.profile.s[-1]) > 3100.0
+
+
 def test_shorter_reroute_resets_window_scan():
   from openpilot.selfdrive.controls.lib.nav_turn_assist import reset_cycle_work
   route_a = _straight_coords(8.0)
