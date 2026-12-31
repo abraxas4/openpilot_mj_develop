@@ -82,5 +82,7 @@ class MapboxRoutingProvider:
         continue
       tagged = dict(step)
       tagged['_provider'] = {'name': 'mapbox'}
+      if not tagged.get('bannerInstructions'):
+        tagged['bannerInstructions'] = []
       out.append(tagged)
     return out or None

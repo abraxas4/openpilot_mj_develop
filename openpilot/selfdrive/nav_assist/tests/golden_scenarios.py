@@ -333,7 +333,7 @@ def record_navd():
   path = None
   with patch('time.monotonic', side_effect=_mono), \
        patch('openpilot.selfdrive.navigation.helpers.time.monotonic', side_effect=_mono), \
-       patch('openpilot.selfdrive.navigation.navd.cloudlog.event', side_effect=_event):
+       patch('openpilot.selfdrive.nav_assist.navd_hook.cloudlog.event', side_effect=_event):
     engine.calculate_route((0.02, 0.0))
     path = np.concatenate(engine.route_geometry)
     dist = cumulative_distance(path)

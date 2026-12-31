@@ -93,8 +93,9 @@ def route_engine(sm, pm, values):
   params = MagicMock()
   params.get.side_effect = values.get
   params.remove.side_effect = lambda key: values.pop(key, None)
-  # No Kakao key in typical unit values → Mapbox provider (token or comma proxy).
-  return RouteEngine(sm, pm, params=params)
+  with patch('openpilot.selfdrive.navigation.navd.Api') as api:
+    api.return_value.get_token.return_value = 'test-token'
+    return RouteEngine(sm, pm, params=params)
 
 
 class RangeServer(ThreadingHTTPServer):
@@ -161,10 +162,9 @@ class TestEndToEnd(TileServerCase):
     self.enterContext(patch('requests.get', return_value=mapbox_response([
       {'geometry': {'coordinates': [[0, -0.01], [0, 0.01]]}, 'distance': 2224, 'duration': 100, 'bannerInstructions': []}])))
     with OpenpilotPrefix():
-      pm = messaging.PubMaster(['navInstruction', 'navRoute', 'navLaneHintContext', 'gpsLocationExternal'])
+      pm = messaging.PubMaster(['navInstruction', 'navRoute', 'gpsLocationExternal'])
       sm = messaging.SubMaster(['gpsLocation', 'gpsLocationExternal', 'navRoute'])
-      # MapboxToken keeps the fallback provider off the comma Api path in this environment.
-      values = {'NavDestination': dict(destination), 'MapboxToken': 'test-token'}
+      values = {'NavDestination': dict(destination)}
       navd = route_engine(messaging.SubMaster(['gpsLocation', 'gpsLocationExternal']), pm, values)
       mapsd = MapsD()
       self.addCleanup(mapsd.close)
@@ -286,12 +286,7 @@ class TestRemoteTiles(TileServerCase):
 class TestRouteEngine(unittest.TestCase):
   def setUp(self):
     self.pm = MagicMock()
-    # MapboxToken avoids the comma Api/opendbc path in unit tests; Kakao left unset → Mapbox.
-    self.values = {
-      'NavDestination': {'latitude': 0, 'longitude': 0.002},
-      'LanguageSetting': 'main_en',
-      'MapboxToken': 'test-token',
-    }
+    self.values = {'NavDestination': {'latitude': 0, 'longitude': 0.002}, 'LanguageSetting': 'main_en'}
     self.sm = MagicMock()
     self.sm.valid = dict.fromkeys(('gpsLocation', 'gpsLocationExternal'), True)
     self.sm.logMonoTime = dict.fromkeys(self.sm.valid, time.monotonic_ns())
@@ -317,6 +312,9 @@ class TestRouteEngine(unittest.TestCase):
     self.assertEqual((host, token), ('https://api.mapbox.com', 'pk.env'))
 
   def test_routing_uses_mapbox_without_kakao_key(self):
+    self.values['MapboxToken'] = 'test-token'
+    self.engine = route_engine(self.sm, self.pm, self.values)
+    self.engine.last_position, self.engine.last_bearing = (0, 0), 90
     get = self.load_route()
     self.assertIn('mapbox', get.call_args.args[0])
     self.assertEqual(self.engine.routing.last_provider_name, 'mapbox')
@@ -342,7 +340,7 @@ class TestRouteEngine(unittest.TestCase):
 
   def test_request_and_instruction(self):
     get = self.load_route()
-    self.assertEqual(get.call_args.args[0], 'https://api.mapbox.com/directions/v5/mapbox/driving-traffic/0,0;0.002,0')
+    self.assertEqual(get.call_args.args[0], 'https://api.commadotai.com/v1/nav/directions/v5/mapbox/driving-traffic/0,0;0.002,0')
     options = get.call_args.kwargs['params']
     self.assertEqual((options['access_token'], options['bearings'], options['language']), ('test-token', '90,90;', 'en'))
     self.assertEqual(len(self.last_message('navRoute').navRoute.coordinates), 5)

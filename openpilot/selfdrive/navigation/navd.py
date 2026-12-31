@@ -1,25 +1,23 @@
 #!/usr/bin/env python3
+import os
+
 import numpy as np
+import requests
 
 import openpilot.cereal.messaging as messaging
+from openpilot.common.api import API_HOST, Api
 from openpilot.common.params import Params
 from openpilot.common.realtime import Ratekeeper
 from openpilot.common.swaglog import cloudlog
-from openpilot.selfdrive.nav_assist.navd.dead_reckoning import RouteDeadReckoning, car_speed_sample
 from openpilot.selfdrive.navigation.helpers import latest_gps_source
-from openpilot.selfdrive.nav_assist.navd.lane_hint_context import (
-  AutoIntersectionDistanceProvider, apply_lane_hint_route_info,
-)
-from openpilot.selfdrive.nav_assist.common.maneuver import select_lane_hint_index
 from openpilot.selfdrive.navigation.route import along_path, local_meters
-from openpilot.selfdrive.nav_assist.routing.provider import select_routing_provider
+from openpilot.selfdrive.nav_assist.navd_hook import NavdExtension
 
 REROUTE_DISTANCE = 25
 MANEUVER_TRANSITION_THRESHOLD = 10
 REROUTE_COUNTER_MIN = 3
 ROUTE_RESEND_PERIOD = 10  # updates (seconds); a restarted mapsd gets the route within this
-# Also the directions request rate limit: at most one fetch per RECOMPUTE_HOLD seconds.
-RECOMPUTE_HOLD = 10
+RECOMPUTE_HOLD = 10  # updates (seconds) between route requests
 
 
 def set_banner(instruction, banners, distance_to_maneuver):
@@ -53,13 +51,18 @@ class RouteEngine:
     self.recompute_hold = 0
     self.reroute_counter = 0
 
-    # Kakao first, Mapbox/comma proxy fallback. Intersection provider auto-dispatches by step tag.
-    self.routing = routing if routing is not None else select_routing_provider(self.params)
-    self._lane_hint_provider = AutoIntersectionDistanceProvider()
-    self.dead_reckoning = RouteDeadReckoning(REROUTE_DISTANCE)
-    self._dr_route = None
-    self._last_fix_key = None
-    self._dr_state = 'off'  # off / active / hold
+    self.mapbox_token = os.environ.get("MAPBOX_TOKEN")
+    self.api = Api(self.params.get("DongleId")) if self.mapbox_token is None else None
+    self.mapbox_host = "https://api.mapbox.com" if self.mapbox_token is not None else API_HOST.rstrip('/') + '/v1/nav'
+    self.ext = NavdExtension(self.params, routing)  # nav_assist
+
+  @property
+  def routing(self):
+    return self.ext.routing
+
+  @property
+  def dead_reckoning(self):
+    return self.ext.dead_reckoning
 
   def update(self):
     self.sm.update(0)
@@ -71,7 +74,11 @@ class RouteEngine:
     route = self.route
     try:
       self.recompute_route(gps_ok=source is not None)
-      self.dead_reckon(source)
+      self.last_position, self.last_bearing = self.ext.dead_reckon(
+        route=self.route, route_geometry=self.route_geometry, step_idx=self.step_idx,
+        position=self.last_position, bearing=self.last_bearing, source=source,
+        sm=self.sm, log_mono=self.sm.logMonoTime,
+      )
       self.send_instruction()
     except Exception:
       cloudlog.exception("navd.failed_to_compute")
@@ -109,12 +116,46 @@ class RouteEngine:
     if lang is not None:
       lang = lang.replace('main_', '')
 
-    steps = self.routing.fetch(
-      self.last_position,
-      destination,
-      bearing_deg=self.last_bearing,
-      language=lang,
-    )
+    steps = self.ext.fetch_route(self.last_position, destination, self.last_bearing, lang)  # nav_assist
+    if steps is None:
+      token = self.mapbox_token
+      if self.api is not None:
+        token = self.api.get_token()
+
+      params = {
+        'access_token': token,
+        'geometries': 'geojson',
+        'overview': 'full',
+        'steps': 'true',
+        'banner_instructions': 'true',
+        'alternatives': 'false',
+        'language': lang,
+      }
+      if self.last_bearing is not None:
+        params['bearings'] = f"{(self.last_bearing + 360) % 360:.0f},90;"
+
+      coords_str = ';'.join(f'{lon},{lat}' for lon, lat in (self.last_position, destination))
+      url = self.mapbox_host + '/directions/v5/mapbox/driving-traffic/' + coords_str
+      try:
+        resp = requests.get(url, params=params, timeout=10)
+        if resp.status_code != 200:
+          cloudlog.event("API request failed", status_code=resp.status_code, text=resp.text, error=True)
+        resp.raise_for_status()
+
+        r = resp.json()
+        if len(r['routes']):
+          self.route = r['routes'][0]['legs'][0]['steps']
+          self.route_geometry = [np.array(step['geometry']['coordinates'], dtype=np.float64).reshape((-1, 2)) for step in self.route]
+          self.step_idx = 0
+        else:
+          cloudlog.warning("Got empty route response")
+          self.clear_route()
+
+      except requests.exceptions.RequestException:
+        cloudlog.exception("failed to get route")
+        self.clear_route()
+      return
+
     if not steps:
       cloudlog.warning("Got empty route response")
       self.clear_route()
@@ -126,68 +167,21 @@ class RouteEngine:
       for step in self.route
     ]
     self.step_idx = 0
-    provider = getattr(self.routing, 'last_provider_name', None) or getattr(self.routing, 'name', '?')
-    cloudlog.warning(f"Route ready via {provider}: {len(self.route)} steps")
 
   def dead_reckon(self, source):
-    """Advance last_position along the route while the GPS fix is stale. Never blocks send_instruction."""
-    try:
-      if self.route is not self._dr_route:
-        self.dead_reckoning.set_route(self.route_geometry)
-        self._dr_route = self.route
-        self._last_fix_key = None
-        if self._dr_state != 'off':
-          self._dr_state = 'off'
-
-      if source is not None and self.step_idx is not None and self.last_position is not None:
-        key = (source, self.sm.logMonoTime[source])
-        if key != self._last_fix_key:
-          self._last_fix_key = key
-          t = float(self.sm.logMonoTime[source]) * 1e-9
-          traveled = self.dead_reckoning.traveled_m
-          correction = self.dead_reckoning.on_fix(t, self.last_position, self.step_idx)
-          if self._dr_state != 'off':
-            cloudlog.event(
-              "navd.dead_reckoning",
-              status="recovered",
-              traveled_m=round(traveled, 1),
-              correction_m=None if correction is None else round(correction, 1),
-            )
-            self._dr_state = 'off'
-
-      sample = car_speed_sample(self.sm)
-      if sample is not None:
-        self.dead_reckoning.on_speed(*sample)
-
-      if source is None and self.step_idx is not None:
-        pose = self.dead_reckoning.estimate()
-        # No integrated travel means no speed samples (or the car is stopped): keep the last fix.
-        if pose is not None and self.dead_reckoning.traveled_m > 0.0:
-          lon, lat, bearing = pose
-          self.last_position = (lon, lat)
-          self.last_bearing = bearing
-          if self._dr_state != 'active':
-            cloudlog.event("navd.dead_reckoning", status="active")
-            self._dr_state = 'active'
-        elif self._dr_state == 'active':
-          cloudlog.event("navd.dead_reckoning", status="hold", traveled_m=round(self.dead_reckoning.traveled_m, 1))
-          self._dr_state = 'hold'
-    except Exception:
-      cloudlog.exception("navd.dead_reckoning_failed")
-      self.dead_reckoning.set_route(None)
-      self._dr_route = None
-      self._last_fix_key = None
-      self._dr_state = 'off'
+    self.last_position, self.last_bearing = self.ext.dead_reckon(
+      route=self.route, route_geometry=self.route_geometry, step_idx=self.step_idx,
+      position=self.last_position, bearing=self.last_bearing, source=source,
+      sm=self.sm, log_mono=self.sm.logMonoTime,
+    )
 
   def send_instruction(self):
     msg = messaging.new_message('navInstruction', valid=True)
-    hint_msg = messaging.new_message('navLaneHintContext', valid=True)
 
     if self.step_idx is None:
       msg.valid = False
-      hint_msg.valid = False
       self.pm.send('navInstruction', msg)
-      self.pm.send('navLaneHintContext', hint_msg)
+      self.ext.send_invalid_context(self.pm)  # nav_assist
       return
 
     assert self.route is not None and self.route_geometry is not None and self.last_position is not None
@@ -197,12 +191,12 @@ class RouteEngine:
 
     # Banner instructions are for the following maneuver step, don't use empty last step
     banner_step = step
-    if not len(banner_step.get('bannerInstructions') or []) and self.step_idx == len(self.route) - 1:
+    if not len(banner_step['bannerInstructions']) and self.step_idx == len(self.route) - 1:
       banner_step = self.route[max(self.step_idx - 1, 0)]
 
     # Current instruction
     msg.navInstruction.maneuverDistance = distance_to_maneuver_along_geometry
-    set_banner(msg.navInstruction, banner_step.get('bannerInstructions') or [], distance_to_maneuver_along_geometry)
+    set_banner(msg.navInstruction, banner_step['bannerInstructions'], distance_to_maneuver_along_geometry)
 
     # Total remaining distance and time: the rest of this step, then every step after it
     remaining = 1.0 - along_geometry / max(step['distance'], 1)
@@ -210,33 +204,12 @@ class RouteEngine:
     msg.navInstruction.distanceRemaining = step['distance'] * remaining + sum(s['distance'] for s in future)
     msg.navInstruction.timeRemaining = step['duration'] * remaining + sum(s['duration'] for s in future)
 
-    # Upcoming maneuvers from the current step (banner primary, not step.maneuver:
-    # Mapbox step.maneuver is the maneuver at the start of the step).
-    upcoming, d = [], distance_to_maneuver_along_geometry
-    for k in range(self.step_idx, len(self.route)):
-      if k > self.step_idx:
-        d += self.route[k]['distance']
-      banners = self.route[k].get('bannerInstructions') or []
-      if banners:
-        p = banners[0]['primary']
-        upcoming.append((k, d, p.get('type') or '', p.get('modifier') or ''))
-    msg.navInstruction.allManeuvers = [
-      {'distance': dist, 'type': t, 'modifier': m} for _, dist, t, m in upcoming
-    ]
-    target = select_lane_hint_index(msg.navInstruction.allManeuvers)
+    target, upcoming = self.ext.fill_upcoming(  # nav_assist
+      self.route, self.step_idx, msg.navInstruction, distance_to_maneuver_along_geometry,
+    )
 
     self.pm.send('navInstruction', msg)
-
-    # Lane-hint context for the lookahead target (empty defaults if none).
-    if target is not None:
-      k = upcoming[target][0]
-      info = self._lane_hint_provider.route_info({
-        'step': self.route[k],
-        'geometry': self.route_geometry[k],
-        'step_idx': k,
-      })
-      apply_lane_hint_route_info(hint_msg, info)
-    self.pm.send('navLaneHintContext', hint_msg)
+    self.ext.send_context(self.pm, self.route, self.route_geometry, target, upcoming)  # nav_assist
 
     # Transition to next route segment
     if distance_to_maneuver_along_geometry < -MANEUVER_TRANSITION_THRESHOLD:
@@ -281,8 +254,8 @@ class RouteEngine:
 
 
 def main():
-  pm = messaging.PubMaster(['navInstruction', 'navRoute', 'navLaneHintContext'])
-  sm = messaging.SubMaster(['gpsLocation', 'gpsLocationExternal', 'carState'])
+  pm = messaging.PubMaster(['navInstruction', 'navRoute', *NavdExtension.PUBLISHES])  # nav_assist
+  sm = messaging.SubMaster(['gpsLocation', 'gpsLocationExternal', *NavdExtension.SUBSCRIBES])  # nav_assist
 
   rk = Ratekeeper(1.0)
   route_engine = RouteEngine(sm, pm)
