@@ -3,7 +3,7 @@
 Checks the low-speed turn, speed cap, and loop-following targets on generated
 geometry. Run from the repo root:
 
-  PYTHONPATH=.:opendbc_repo:msgq_repo python3 openpilot/tools/nav_turn_assist/replay_synthetic.py
+  PYTHONPATH=.:opendbc_repo:msgq_repo python3 openpilot/selfdrive/nav_assist/tools/replay_synthetic.py
 """
 from __future__ import annotations
 

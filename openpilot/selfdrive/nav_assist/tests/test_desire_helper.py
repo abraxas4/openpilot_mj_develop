@@ -216,7 +216,7 @@ class TestDesireHelper:
     assert _run(dh, _cs(vEgo=LANE_CHANGE_SPEED_MIN - 0.1), request=req)[0] == LaneChangeState.off
 
   def test_desire_helper_has_no_nav_imports(self):
-    src = Path(__file__).resolve().parents[1] / 'lib' / 'desire_helper.py'
+    src = Path(__file__).resolve().parents[2] / 'controls' / 'lib' / 'desire_helper.py'
     text = src.read_text()
     assert 'navigation' not in text
     assert 'navInstruction' not in text

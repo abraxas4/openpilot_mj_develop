@@ -11,10 +11,7 @@ PACKAGE = 'openpilot.selfdrive.nav_assist'
 FORK_MODULES = ()
 
 # (importer path relative to repo, imported module). Shrinks as hooks replace these.
-ALLOWLIST = {
-  ('openpilot/tools/nav_turn_assist/replay_synthetic.py', 'openpilot.selfdrive.nav_assist.turn.assist'),
-  ('openpilot/tools/nav_turn_assist/replay_synthetic.py', 'openpilot.selfdrive.nav_assist.tests.nta_fixtures'),
-}
+ALLOWLIST = set()
 
 SCAN_ROOTS = (
   ROOT / 'openpilot',
@@ -72,7 +69,7 @@ def _violations() -> set[tuple[str, str]]:
         # The nav advisor must not import the controller package.
         if importer == 'openpilot.selfdrive.nav_assist.alc.nav_advisor' and imported.startswith('openpilot.selfdrive.nav_assist.alc.controller'):
           bad.add((rel, imported))
-  tool = ROOT / 'openpilot/tools/nav_turn_assist/replay_synthetic.py'
+  tool = ROOT / 'openpilot/selfdrive/nav_assist/tools/replay_synthetic.py'
   if tool.is_file():
     for imported in _imports(tool):
       if 'test_nav_turn_assist' in imported or imported.endswith('nav_turn_assist'):

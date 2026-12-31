@@ -15,7 +15,7 @@ from openpilot.selfdrive.nav_assist.alc.controller import (
 )
 from openpilot.selfdrive.controls.lib.desire_helper import LANE_CHANGE_SPEED_MIN, DesireHelper
 from openpilot.selfdrive.nav_assist.alc.request import NO_REQUEST
-from openpilot.selfdrive.controls.tests.test_desire_helper import _UpstreamDH, _cs
+from openpilot.selfdrive.nav_assist.tests.test_desire_helper import _UpstreamDH, _cs
 
 LaneChangeState = log.LaneChangeState
 LaneChangeDirection = log.LaneChangeDirection

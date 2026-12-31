@@ -12,8 +12,8 @@ from openpilot.selfdrive.nav_assist.turn.assist import NavTurnAssist, cycle_work
 from openpilot.selfdrive.nav_assist.routing.kakao import kakao_response_to_steps
 from openpilot.selfdrive.navigation.navd import RouteEngine
 from openpilot.selfdrive.navigation.route import METERS_PER_DEGREE, cumulative_distance
-from openpilot.selfdrive.navigation.tests.test_auto_lane_change_e2e import drive_alc
-from openpilot.selfdrive.navigation.tests.test_lane_hint_e2e import (
+from openpilot.selfdrive.nav_assist.tests.test_auto_lane_change_e2e import drive_alc
+from openpilot.selfdrive.nav_assist.tests.test_lane_hint_e2e import (
   REVIEWED_ROUTE_SHAPE, drive, guides_on_line,
 )
 

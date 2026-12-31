@@ -12,7 +12,7 @@ from openpilot.selfdrive.controls.lib.desire_helper import LANE_CHANGE_SPEED_MIN
 from openpilot.selfdrive.nav_assist.alc.nav_advisor import (
   ADJ_STABLE_S, NavLaneChangeAdvisor, adjacent_lane_evidence, oncoming_target_lead, same_direction_left_lane,
 )
-from openpilot.selfdrive.navigation.tests.alc_fixtures import (
+from openpilot.selfdrive.nav_assist.tests.alc_fixtures import (
   CarSide, Clock, NavSide, Params, car_params, context, gps, instruction, left_turn_model, model_stub,
   route_msg, straight_route,
 )

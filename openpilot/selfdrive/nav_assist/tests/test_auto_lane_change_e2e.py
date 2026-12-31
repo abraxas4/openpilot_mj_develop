@@ -13,10 +13,10 @@ from openpilot.selfdrive.nav_assist.alc.request import NO_REQUEST
 from openpilot.selfdrive.nav_assist.alc.nav_advisor import NavLaneChangeAdvisor
 from openpilot.selfdrive.nav_assist.routing.kakao import kakao_response_to_steps
 from openpilot.selfdrive.navigation.navd import RouteEngine
-from openpilot.selfdrive.navigation.tests.alc_fixtures import (
+from openpilot.selfdrive.nav_assist.tests.alc_fixtures import (
   CarSide, Clock, NavSide, Params, car_params, gps, left_turn_model, route_msg,
 )
-from openpilot.selfdrive.navigation.tests.test_lane_hint_e2e import (
+from openpilot.selfdrive.nav_assist.tests.test_lane_hint_e2e import (
   REVIEWED_ROUTE_SHAPE, _StaticRouting, _last_builders, _sample_path, guides_on_line,
 )
 
