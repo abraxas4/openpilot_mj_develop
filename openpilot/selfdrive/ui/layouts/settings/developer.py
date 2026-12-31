@@ -34,6 +34,10 @@ DESCRIPTIONS = {
     "Use switch: show lane-change guidance (arrow / text / screen flash) while a destination is set. " +
     "Nav never steers; lane changes use the blinker stalk. Also available as USE on the driving screen. Default on."
   ),
+  'nav_turn_assist': tr_noop(
+    "Follow the route's own turns, complex curves, and exit loops. Stronger at low speed. " +
+    "The driver keeps the wheel. Default on."
+  ),
   'nav_destination': tr_noop(
     "Open the destination menu: Korean address search, latitude/longitude, favorites, and save/clear. " +
     "Same menu as the onroad NAV icon. Needs KakaoRestApiKey (preferred) or MapboxToken for address search."
@@ -107,6 +111,12 @@ class DeveloperLayout(Widget):
       initial_state=self._params.get_bool("NavLateralAssistEnabled"),
       callback=self._on_nav_lateral_assist_enabled,
     )
+    self._nav_turn_assist_toggle = toggle_item(
+      lambda: tr("Nav Turn Assist"),
+      description=lambda: tr(DESCRIPTIONS["nav_turn_assist"]),
+      initial_state=self._params.get_bool("NavTurnAssistEnabled"),
+      callback=self._on_nav_turn_assist_enabled,
+    )
     self._nav_destination = nav_destination_item(
       lambda: tr("Destination"),
       description=lambda: tr(DESCRIPTIONS["nav_destination"]),
@@ -130,6 +140,7 @@ class DeveloperLayout(Widget):
       self._alpha_long_toggle,
       self._navigation_toggle,
       self._nav_lateral_assist_toggle,
+      self._nav_turn_assist_toggle,
       self._nav_destination,
       self._ui_debug_toggle,
     ], line_separator=True, spacing=0)
@@ -151,7 +162,7 @@ class DeveloperLayout(Widget):
     # Hide non-release toggles on release builds
     # TODO: we can do an onroad cycle, but alpha long toggle requires a deinit function to re-enable radar and not fault
     for item in (self._joystick_toggle, self._long_maneuver_toggle, self._lat_maneuver_toggle, self._alpha_long_toggle,
-                 self._navigation_toggle, self._nav_lateral_assist_toggle, self._nav_destination):
+                 self._navigation_toggle, self._nav_lateral_assist_toggle, self._nav_turn_assist_toggle, self._nav_destination):
       item.set_visible(not self._is_release)
 
     self._nav_destination.action_item.refresh()
@@ -184,6 +195,7 @@ class DeveloperLayout(Widget):
       ("AlphaLongitudinalEnabled", self._alpha_long_toggle),
       ("NavigationEnabled", self._navigation_toggle),
       ("NavLateralAssistEnabled", self._nav_lateral_assist_toggle),
+      ("NavTurnAssistEnabled", self._nav_turn_assist_toggle),
       ("ShowDebugInfo", self._ui_debug_toggle),
     ):
       item.action_item.set_state(self._params.get_bool(key))
@@ -193,6 +205,9 @@ class DeveloperLayout(Widget):
 
   def _on_nav_lateral_assist_enabled(self, state: bool):
     self._params.put_bool("NavLateralAssistEnabled", state, block=True)
+
+  def _on_nav_turn_assist_enabled(self, state: bool):
+    self._params.put_bool("NavTurnAssistEnabled", state, block=True)
 
   def _on_enable_ui_debug(self, state: bool):
     self._params.put_bool("ShowDebugInfo", state, block=True)

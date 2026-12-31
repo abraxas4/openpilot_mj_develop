@@ -3,6 +3,7 @@
 GEN  -> NavigationEnabled (starts/stops navd+mapsd; route, guidance, map)
 USE  -> NavLateralAssistEnabled (gates on-screen lane-change hint; never steers)
 ALC  -> AutoLaneChangeEnabled (virtual blinker; car starts the change itself when gated; default/boot OFF)
+TRN  -> NavTurnAssistEnabled (low-speed turn and ramp curvature assist; default ON)
 """
 from __future__ import annotations
 
@@ -48,8 +49,9 @@ class NavControlSwitches(Widget):
     self._gen = Toggle(initial_state=self._params.get_bool("NavigationEnabled"), callback=self._on_gen)
     self._use = Toggle(initial_state=self._params.get_bool("NavLateralAssistEnabled"), callback=self._on_use)
     self._alc = Toggle(initial_state=self._params.get_bool("AutoLaneChangeEnabled"), callback=self._on_alc)
-    # Label column + toggle; height covers three rows, growing upward from the NAV icon.
-    height = 3 * TOGGLE_H + 2 * ROW_GAP
+    self._trn = Toggle(initial_state=self._params.get_bool("NavTurnAssistEnabled"), callback=self._on_trn)
+    # Label column + toggle; height covers four rows, growing upward from the NAV icon.
+    height = 4 * TOGGLE_H + 3 * ROW_GAP
     self._label_w = LABEL_W
     self.set_rect(rl.Rectangle(0, 0, SWITCHES_WIDTH, height))
 
@@ -69,12 +71,15 @@ class NavControlSwitches(Widget):
     gen = self._params.get_bool("NavigationEnabled")
     use = self._params.get_bool("NavLateralAssistEnabled")
     alc = self._params.get_bool("AutoLaneChangeEnabled")
+    trn = self._params.get_bool("NavTurnAssistEnabled")
     if self._gen.get_state() != gen:
       self._gen.set_state(gen)
     if self._use.get_state() != use:
       self._use.set_state(use)
     if self._alc.get_state() != alc:
       self._alc.set_state(alc)
+    if self._trn.get_state() != trn:
+      self._trn.set_state(trn)
     ui_state.navigation_enabled = gen
     ui_state.nav_lateral_assist_enabled = use
 
@@ -88,6 +93,9 @@ class NavControlSwitches(Widget):
 
   def _on_alc(self, state: bool):
     self._params.put_bool("AutoLaneChangeEnabled", state, block=True)
+
+  def _on_trn(self, state: bool):
+    self._params.put_bool("NavTurnAssistEnabled", state, block=True)
 
   def _alc_label_state(self) -> str:
     gen = self._gen.get_state()
@@ -126,14 +134,18 @@ class NavControlSwitches(Widget):
     gen_y = rect.y
     use_y = rect.y + TOGGLE_H + ROW_GAP
     alc_y = rect.y + 2 * (TOGGLE_H + ROW_GAP)
+    trn_y = rect.y + 3 * (TOGGLE_H + ROW_GAP)
     label_rect_gen = rl.Rectangle(rect.x, gen_y, self._label_w, TOGGLE_H)
     label_rect_use = rl.Rectangle(rect.x, use_y, self._label_w, TOGGLE_H)
     label_rect_alc = rl.Rectangle(rect.x, alc_y, self._label_w, TOGGLE_H)
+    label_rect_trn = rl.Rectangle(rect.x, trn_y, self._label_w, TOGGLE_H)
     self._draw_label("GEN", label_rect_gen, self._gen.get_state())
     self._draw_label("USE", label_rect_use, self._use.get_state())
     self._draw_label("ALC", label_rect_alc, self._alc.get_state(), _ALC_COLORS[self._alc_label_state()])
+    self._draw_label("TRN", label_rect_trn, self._trn.get_state())
 
     toggle_x = rect.x + self._label_w + LABEL_GAP
     self._gen.render(rl.Rectangle(toggle_x, gen_y, TOGGLE_W, TOGGLE_H))
     self._use.render(rl.Rectangle(toggle_x, use_y, TOGGLE_W, TOGGLE_H))
     self._alc.render(rl.Rectangle(toggle_x, alc_y, TOGGLE_W, TOGGLE_H))
+    self._trn.render(rl.Rectangle(toggle_x, trn_y, TOGGLE_W, TOGGLE_H))

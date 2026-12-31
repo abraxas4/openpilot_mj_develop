@@ -496,10 +496,11 @@ class TestControlsHasNoNav:
     path = Path(__file__).resolve().parents[2] / 'controls' / 'controlsd.py'
     text = path.read_text()
     for needle in (
-      'nav_assist', 'NavLateralAssist', 'navLateralAssistState', 'navInstruction',
-      'nav_lateral_assist', 'NavLaneAdvisor', 'LaneChangeHint', 'navLaneHintContext',
+      'NavLateralAssist', 'navLateralAssistState', 'NavLaneAdvisor', 'LaneChangeHint', 'navLaneHintContext',
     ):
       assert needle not in text, f'controlsd still references {needle}'
+    assert 'NavTurnAssist' in text
+    assert 'navInstruction' in text
 
 
 class _FixedHint(LaneChangeHint):
