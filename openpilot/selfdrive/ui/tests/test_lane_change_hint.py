@@ -510,6 +510,18 @@ class _FixedHint(LaneChangeHint):
     return self._state
 
 
+class TestAdvisorMove:
+  def test_ui_shim_subclasses_core(self):
+    from openpilot.selfdrive.navigation.lane_hint_advisor import NavLaneAdvisor as CoreAdvisor
+    assert issubclass(NavLaneAdvisor, CoreAdvisor)
+
+  def test_core_advisor_has_no_ui_import(self):
+    path = Path(__file__).resolve().parents[2] / 'navigation' / 'lane_hint_advisor.py'
+    text = path.read_text()
+    assert 'ui_state' not in text
+    assert 'openpilot.selfdrive.ui' not in text
+
+
 class TestArrowUsesOnlyInterface:
   def test_hint_contract(self):
     assert maneuver_direction('fork', 'right') == 1
