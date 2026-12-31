@@ -16,6 +16,8 @@ from openpilot.cereal import log
 from openpilot.common.realtime import DT_MDL
 from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.controls.lib.desire_helper import LANE_CHANGE_SPEED_MIN
+from openpilot.selfdrive.controls.lib.auto_lane_change_controller import alc_indicator as alc_indicator
+from openpilot.selfdrive.controls.lib.auto_lane_change_controller import bsm_available as bsm_available
 from openpilot.selfdrive.controls.lib.lane_change_request import (
   NO_REQUEST, LaneChangeRequest, LaneChangeRequestSource,
 )
@@ -40,31 +42,6 @@ _IDLE = 'idle'
 _SIGNALING = 'signaling'
 _REQUESTING = 'requesting'
 _CHANGING = 'changing'
-
-
-def bsm_available(CP) -> bool:
-  """Fail closed unless blindspot monitoring is known to be present."""
-  if CP is None:
-    return False
-  if getattr(CP, 'enableBsm', False):
-    return True
-  if getattr(CP, 'brand', '') == 'hyundai':
-    try:
-      from opendbc.car.hyundai.values import HyundaiFlags
-    except ImportError:
-      return False
-    return bool(getattr(CP, 'flags', 0) & HyundaiFlags.HAS_BSM)
-  return False
-
-
-def alc_indicator(gen, use, alc, bsm, lc_active) -> str:
-  if not alc:
-    return 'off'
-  if not (gen and use and bsm):
-    return 'unavailable'
-  if lc_active:
-    return 'active'
-  return 'armed'
 
 
 def adjacent_lane_available(m, direction) -> bool:
