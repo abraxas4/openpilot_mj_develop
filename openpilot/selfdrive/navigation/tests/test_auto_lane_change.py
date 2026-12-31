@@ -10,7 +10,7 @@ import pytest
 
 from openpilot.selfdrive.controls.lib.desire_helper import LANE_CHANGE_SPEED_MIN
 from openpilot.selfdrive.navigation.auto_lane_change import (
-  ADJ_STABLE_S, NavLaneChangeAdvisor, adjacent_lane_evidence, same_direction_left_lane,
+  ADJ_STABLE_S, NavLaneChangeAdvisor, adjacent_lane_evidence, oncoming_target_lead, same_direction_left_lane,
 )
 from openpilot.selfdrive.navigation.tests.alc_fixtures import (
   CarSide, Clock, NavSide, Params, car_params, context, gps, instruction, left_turn_model, model_stub,
@@ -53,6 +53,61 @@ def _model_for(nav_kw):
   if nav_kw.get('modifier') in ('left', 'uturn'):
     return left_turn_model()
   return model_stub()
+
+
+class _RadarSM:
+  def __init__(self, radar):
+    self.valid = {'radarState': True}
+    self._radar = radar
+
+  def __getitem__(self, key):
+    if key != 'radarState':
+      raise KeyError(key)
+    return self._radar
+
+
+def _assert_real_cereal_oncoming(model):
+  try:
+    import openpilot.cereal.messaging as messaging
+  except ImportError:
+    return
+  msg = messaging.new_message('modelV2')
+  lead = msg.modelV2.init('leadsV3', 1)[0]
+  lead.prob = 0.9
+  lead.y = [-3.5]
+  lead.v = [-8.0]
+  model.leadsV3 = msg.modelV2.leadsV3
+  assert oncoming_target_lead(model, None, -1, 12.0) is True
+  radar_msg = messaging.new_message('radarState')
+  radar_msg.radarState.leadOne.present = True
+  radar_msg.radarState.leadOne.yRel = 3.5
+  radar_msg.radarState.leadOne.vRel = -20.0
+  radar_msg.radarState.leadOne.modelProb = 0.9
+  model.leadsV3 = []
+  assert oncoming_target_lead(model, _RadarSM(radar_msg.radarState), -1, 12.0) is True
+
+
+class _CerealList:
+  """Indexable like a capnp list, and not a Python list or tuple."""
+
+  def __init__(self, values):
+    self._values = list(values)
+
+  def __getitem__(self, index):
+    return self._values[index]
+
+  def __len__(self):
+    return len(self._values)
+
+
+def _cereal_model_lead(y, v, prob):
+  return SimpleNamespace(prob=prob, y=_CerealList([y]), v=_CerealList([v]))
+
+
+def _cereal_radar(y_rel, v_rel, present):
+  lead = SimpleNamespace(present=present, yRel=y_rel, vRel=v_rel, dRel=25.0, modelProb=0.9)
+  absent = SimpleNamespace(present=False, yRel=0.0, vRel=0.0, dRel=0.0, modelProb=0.0)
+  return SimpleNamespace(leadOne=lead, leadTwo=absent)
 
 
 def _two_counted(adv, nav, car, clock, d0, d1, model=None, **nav_kw):
@@ -409,6 +464,52 @@ class TestAdvisor:
     )
     assert proposal.start_ok is False
     assert proposal.reason == 'oncoming'
+
+  def test_oncoming_reads_cereal_model_and_radar_leads(self):
+    model = left_turn_model()
+    # Left lane band is between laneLines[0] and laneLines[1]: about -5.25 to -1.75? 
+    # left_turn_model uses default lane_y=(-5.25, -1.75, 1.75, 5.25), so left band is -5.25..-1.75.
+    cereal_lead = _cereal_model_lead(y=-3.5, v=-8.0, prob=0.9)
+    model.leadsV3 = [cereal_lead]
+    assert oncoming_target_lead(model, None, -1, 12.0) is True
+
+    model.leadsV3 = []
+    radar = _cereal_radar(y_rel=3.5, v_rel=-20.0, present=True)
+    sm = _RadarSM(radar)
+    # yRel +3.5 m is left of the car, which is model y = -3.5.
+    assert oncoming_target_lead(model, sm, -1, 12.0) is True
+    assert oncoming_target_lead(model, _RadarSM(_cereal_radar(y_rel=3.5, v_rel=-1.0, present=True)), -1, 12.0) is False
+    _assert_real_cereal_oncoming(model)
+
+  def test_left_turn_needs_two_guided_lanes(self):
+    adv, nav, car, clock = _ready(distance=450.0, mtype='turn', modifier='left', motorway=False, v_ego=12.0)
+    clock.advance(1.1)
+    _publish_fix(nav, clock)
+    _publish_nav(nav, clock, 260.0, mtype='turn', modifier='left', motorway=False)
+    nav['navInstruction'].lanes = [SimpleNamespace(active=True)]
+    adv.evaluate(car, left_turn_model(), clock.t)
+    clock.advance(1.0)
+    _publish_fix(nav, clock)
+    _publish_nav(nav, clock, 240.0, mtype='turn', modifier='left', motorway=False)
+    nav['navInstruction'].lanes = [SimpleNamespace(active=True)]
+    proposal = adv.evaluate(car, left_turn_model(), clock.t)
+    assert proposal.start_ok is False
+    assert proposal.reason == 'turn_lane'
+
+  def test_left_turn_blocked_when_route_is_one_lane_left(self):
+    adv, nav, car, clock = _ready(distance=450.0, mtype='turn', modifier='left', motorway=False, v_ego=12.0)
+    # Eastbound route on the equator. A car 1.6 m south has the route to its left.
+    lat = -1.6 / 111320.0
+    clock.advance(1.1)
+    _publish_fix(nav, clock, lat=lat)
+    _publish_nav(nav, clock, 260.0, mtype='turn', modifier='left', motorway=False)
+    adv.evaluate(car, left_turn_model(), clock.t)
+    clock.advance(1.0)
+    _publish_fix(nav, clock, lat=lat)
+    _publish_nav(nav, clock, 240.0, mtype='turn', modifier='left', motorway=False)
+    proposal = adv.evaluate(car, left_turn_model(), clock.t)
+    assert proposal.start_ok is False
+    assert proposal.reason == 'turn_lane'
 
   def test_left_turn_blocks_uncertain_left_edge(self):
     model = left_turn_model()

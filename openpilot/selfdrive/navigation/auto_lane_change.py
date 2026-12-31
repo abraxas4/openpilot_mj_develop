@@ -63,7 +63,11 @@ SAME_DIR_SPAN_MIN_M = 4.5
 PARAM_CACHE_S = 1.0
 PROMPTED_MAX = 256
 
-NAV_SERVICES = ['navInstruction', 'navLaneHintContext', 'navRoute', 'gpsLocation', 'gpsLocationExternal']
+NAV_SERVICES = ['navInstruction', 'navLaneHintContext', 'navRoute', 'gpsLocation', 'gpsLocationExternal', 'radarState']
+# One same-direction lane is not enough for a left or U-turn change.
+SAME_DIR_LANE_MIN = 2
+ROUTE_LEFT_MIN_M = 0.4
+ROUTE_LEFT_MAX_M = 3.5
 
 
 def adjacent_lane_evidence(m, direction) -> bool:
@@ -145,8 +149,13 @@ def same_direction_left_lane(m) -> bool:
   return True
 
 
-def oncoming_target_lead(model, sm, direction, v_ego) -> bool:
-  """True when a lead in the target lane is closing faster than ego speed."""
+def oncoming_target_lead(model, sm, direction, v_ego, radar_sm=None) -> bool:
+  """True when a lead in the target lane is closing faster than ego speed.
+
+  Model leads use device-frame y (right positive) and absolute speed v.
+  Radar leads use yRel (left positive) and vRel. Both are converted to the
+  model lane frame before the lane-band check.
+  """
   if direction == 0:
     return False
   band = _target_lane_band(model, direction)
@@ -155,23 +164,27 @@ def oncoming_target_lead(model, sm, direction, v_ego) -> bool:
   y_lo, y_hi = band
   leads = []
   try:
-    leads.extend(list(getattr(model, 'leadsV3', None) or []))
-  except TypeError:
+    raw = getattr(model, 'leadsV3', None)
+    if raw is not None:
+      leads.extend(raw[i] for i in range(len(raw)))
+  except (TypeError, AttributeError):
     pass
-  try:
-    if sm is not None and sm.valid.get('radarState', False):
-      radar = sm['radarState']
+  for source in (sm, radar_sm):
+    try:
+      if source is None or not source.valid.get('radarState', False):
+        continue
+      radar = source['radarState']
       for name in ('leadOne', 'leadTwo'):
         lead = getattr(radar, name, None)
-        if lead is not None and bool(getattr(lead, 'status', False)):
+        if lead is not None and bool(getattr(lead, 'present', False)):
           leads.append(lead)
-  except (AttributeError, KeyError, TypeError):
-    pass
+    except (AttributeError, KeyError, TypeError):
+      continue
   for lead in leads:
     try:
       y = _lead_y(lead)
       v_rel = _lead_v_rel(lead, v_ego)
-      prob = float(getattr(lead, 'prob', 1.0) if not isinstance(getattr(lead, 'prob', 1.0), (list, tuple)) else lead.prob[0])
+      prob = _lead_prob(lead)
     except (AttributeError, IndexError, TypeError, ValueError):
       continue
     if y is None or v_rel is None or prob < 0.5:
@@ -194,29 +207,60 @@ def _target_lane_band(model, direction):
     return None
 
 
+def _seq0(value):
+  """First sample of a Python sequence or a cereal list."""
+  if value is None or isinstance(value, (str, bytes)):
+    return None
+  try:
+    return float(value[0])
+  except (TypeError, IndexError, KeyError, ValueError):
+    try:
+      return float(value)
+    except (TypeError, ValueError):
+      return None
+
+
 def _lead_y(lead):
-  y = getattr(lead, 'y', None)
-  if isinstance(y, (list, tuple)):
-    return float(y[0]) if y else None
-  d_rel = getattr(lead, 'dRel', None)
+  # Model LeadDataV3.y is right-positive, same frame as laneLines.y.
+  y = _seq0(getattr(lead, 'y', None))
+  if y is not None and getattr(lead, 'yRel', None) is None:
+    return y
+  # Radar LeadData.yRel is left-positive.
   y_rel = getattr(lead, 'yRel', None)
   if y_rel is not None:
-    return float(y_rel)
-  if y is not None:
-    return float(y)
-  return None if d_rel is None else 0.0
+    return -float(y_rel)
+  return y
 
 
 def _lead_v_rel(lead, v_ego):
-  if getattr(lead, 'vRel', None) is not None:
-    return float(lead.vRel)
-  v = getattr(lead, 'v', None)
-  if isinstance(v, (list, tuple)):
-    v = v[0] if v else None
+  v_rel = getattr(lead, 'vRel', None)
+  if v_rel is not None:
+    return float(v_rel)
+  # Model LeadDataV3.v is absolute speed.
+  v = _seq0(getattr(lead, 'v', None))
   if v is None:
     return None
-  # Model lead speed is absolute. Relative speed is lead speed minus ego speed.
   return float(v) - float(v_ego)
+
+
+def _lead_prob(lead) -> float:
+  if getattr(lead, 'present', None) is not None and getattr(lead, 'prob', None) is None:
+    model_prob = getattr(lead, 'modelProb', 1.0)
+    return float(model_prob) if model_prob is not None else 1.0
+  prob = getattr(lead, 'prob', 1.0)
+  sample = _seq0(prob)
+  return 1.0 if sample is None else sample
+
+
+def lane_guidance_count(instruction) -> int | None:
+  lanes = getattr(instruction, 'lanes', None)
+  if lanes is None:
+    return None
+  try:
+    count = len(lanes)
+  except TypeError:
+    return None
+  return count if count > 0 else None
 
 
 class AdjacentLaneStability:
@@ -363,6 +407,16 @@ class _RouteLoader:
     delta = local_meters([[lon, lat]], [pose_lon, pose_lat])[0]
     return float(np.hypot(delta[0], delta[1]))
 
+  def signed_left_m(self, lon: float, lat: float) -> float | None:
+    """Car offset from the route. Positive means the car is left of the route."""
+    if not self.ready or self.tracker is None:
+      return None
+    progress = self.tracker.project(lon, lat)
+    pose_lon, pose_lat, bearing = self.tracker.pose(progress)
+    east, north = local_meters([[lon, lat]], [pose_lon, pose_lat])[0]
+    heading = math.radians(float(bearing))
+    return float(east * (-math.cos(heading)) + north * math.sin(heading))
+
 
 class NavLaneChangeAdvisor(LaneChangeAdvisor):
   def __init__(self, CP, params, *, nav_sm_factory=None):
@@ -392,7 +446,6 @@ class NavLaneChangeAdvisor(LaneChangeAdvisor):
     self._lateral = None
     self._hint = None
     self._evidence_logged = set()
-    self._oncoming_until = 0.0
     self._oncoming_until = 0.0
 
   def on_prompt(self, proposal: LaneChangeProposal, now: float) -> None:
@@ -599,7 +652,13 @@ class NavLaneChangeAdvisor(LaneChangeAdvisor):
     self._stability.update(evidence, direction, now)
     need_s = UTURN_STABLE_S if uturn else ADJ_STABLE_S
     stable = bool(evidence) and self._stability.stable_for(now, need_s)
-    if is_turn and direction != 0 and oncoming_target_lead(model_v2, sm, direction, v_ego):
+    if is_turn and direction < 0:
+      lanes = lane_guidance_count(pair[0])
+      if lanes is not None and lanes < SAME_DIR_LANE_MIN:
+        evidence = False
+      elif lanes is None and self._route_left_of_car(nav):
+        evidence = False
+    if is_turn and direction != 0 and oncoming_target_lead(model_v2, sm, direction, v_ego, nav):
       self._oncoming_until = now + ONCOMING_HOLD_S
     oncoming = is_turn and now < self._oncoming_until
     if oncoming:
@@ -640,6 +699,22 @@ class NavLaneChangeAdvisor(LaneChangeAdvisor):
     except (KeyError, TypeError, AttributeError, ValueError):
       return None
     return self._lateral
+
+  def _route_left_of_car(self, nav) -> bool:
+    """True when the route line sits within one lane width to the car's left."""
+    source = getattr(self, '_fix_source', None)
+    if source is None or not self._route.ready:
+      return False
+    try:
+      fix = nav[source]
+      left = self._route.signed_left_m(float(fix.longitude), float(fix.latitude))
+    except (KeyError, TypeError, AttributeError, ValueError):
+      return False
+    if left is None:
+      return False
+    # signed_left_m is positive when the car is left of the route, so the route
+    # is to the car's left when this value is negative.
+    return -ROUTE_LEFT_MAX_M <= left <= -ROUTE_LEFT_MIN_M
 
   def _log_evidence(self, model_v2, direction, dist, v_ego) -> None:
     try:

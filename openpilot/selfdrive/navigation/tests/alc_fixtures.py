@@ -78,7 +78,7 @@ class NavSide:
   def __init__(self, clock: Clock):
     self.clock = clock
     self.valid = dict.fromkeys(
-      ('navInstruction', 'navLaneHintContext', 'navRoute', 'gpsLocation', 'gpsLocationExternal'), False,
+      ('navInstruction', 'navLaneHintContext', 'navRoute', 'gpsLocation', 'gpsLocationExternal', 'radarState'), False,
     )
     self.logMonoTime = dict.fromkeys(self.valid, 0)
     self.updated = dict.fromkeys(self.valid, False)

@@ -53,19 +53,23 @@ CANCEL_S = 0.5
 RAMP_UP_S = 0.5
 RAMP_DOWN_S = 0.3
 PARAM_CACHE_FRAMES = 100
-ROUTE_CHUNK = 80
-BUILD_BUDGET_S = 0.0006
-DEDUPE_CHUNK = 256
-SAMPLE_CHUNK = 800
-FEATURE_CHUNK = 800
-MERGE_CHUNK = 256
-PACK_CHUNK = 800
+ROUTE_CHUNK = 24
+BUILD_BUDGET_S = 0.00030
+DEDUPE_CHUNK = 96
+SAMPLE_CHUNK = 160
+FEATURE_CHUNK = 16
+MERGE_CHUNK = 16
+PACK_CHUNK = 160
 COARSE_STEP = 20
 COARSE_SCAN = 256
+COARSE_CANDIDATES = 16
+CANDIDATE_SLACK_M = 15.0
 REFINE_HALF_M = 30.0
+HEADING_AGREE_DEG = 50.0
+OFF_ROUTE_RESEARCH = 3
 HEADING_SCALE_LAG_RAD = 0.02
-MAX_CYCLE_WORK = 4000
-MAX_CYCLE_WORK_PEAK = 4800  # one slice may finish after the cap is reached
+MAX_CYCLE_WORK = 1600
+MAX_CYCLE_WORK_PEAK = 2200  # one slice may finish after the cap is reached
 V_ASSIST_MIN = 0.5
 K_FB_MAX = 0.05
 K_DRV_BAND = 0.05
@@ -295,8 +299,14 @@ class _ProfileBuilder:
     self.x_in = x
     self.y_in = y
     self.cursor = 1
-    self.keep_x = [float(self.x_in[0])] if len(self.x_in) else []
-    self.keep_y = [float(self.y_in[0])] if len(self.y_in) else []
+    n_in = len(self.x_in)
+    self.keep_x = np.empty(n_in, dtype=np.float64)
+    self.keep_y = np.empty(n_in, dtype=np.float64)
+    self.keep_n = 0
+    if n_in:
+      self.keep_x[0] = float(self.x_in[0])
+      self.keep_y[0] = float(self.y_in[0])
+      self.keep_n = 1
     self.stage = 'dedupe'
     self.profile = None
     self.done = len(self.x_in) < 2
@@ -306,17 +316,23 @@ class _ProfileBuilder:
     self._feat_i = 0
     self._feat_raw = []
     self._feat_run = None
+    self._feat_start = np.empty(0)
+    self._feat_stop = np.empty(0)
+    self._feat_sign = np.empty(0, dtype=np.int8)
+    self._feat_count = 0
     self._pack_i = 0
     self._len_i = 1
     self._coarse_n = 0
     self._run_s = 0.0
+    self._feature_ends = []
 
   def step(self, budget_s: float) -> None:
     if self.done:
       return
     deadline = time.perf_counter() + max(float(budget_s), 0.0)
     try:
-      while not self.done and time.perf_counter() < deadline and cycle_work() < MAX_CYCLE_WORK:
+      # One slice per call. The caller already owns the cycle budget.
+      if not self.done and time.perf_counter() < deadline and cycle_work() < MAX_CYCLE_WORK:
         if self.stage == 'dedupe':
           self._dedupe_slice()
         elif self.stage == 'resample':
@@ -351,9 +367,10 @@ class _ProfileBuilder:
     for i in range(self.cursor, end):
       x = float(self.x_in[i])
       y = float(self.y_in[i])
-      if math.hypot(x - self.keep_x[-1], y - self.keep_y[-1]) >= 1.0:
-        self.keep_x.append(x)
-        self.keep_y.append(y)
+      if math.hypot(x - self.keep_x[self.keep_n - 1], y - self.keep_y[self.keep_n - 1]) >= 1.0:
+        self.keep_x[self.keep_n] = x
+        self.keep_y[self.keep_n] = y
+        self.keep_n += 1
     note_work(end - self.cursor)
     self.cursor = end
     if self.cursor >= n:
@@ -361,7 +378,7 @@ class _ProfileBuilder:
       self.stage = 'pack'
 
   def _pack_slice(self) -> None:
-    n = len(self.keep_x)
+    n = self.keep_n
     if n < 2:
       self.done = True
       return
@@ -484,22 +501,25 @@ class _ProfileBuilder:
     profile = self.profile
     n = len(profile.s)
     end = min(n, self._feat_i + FEATURE_CHUNK)
-    active = np.abs(profile.kappa[self._feat_i:end]) >= K_FEATURE
-    for offset, is_active in enumerate(active):
+    kappa = profile.kappa[self._feat_i:end]
+    active = np.abs(kappa) >= K_FEATURE
+    signs = np.where(kappa > 0.0, 1, -1)
+    for offset in range(end - self._feat_i):
       i = self._feat_i + offset
-      if not is_active:
+      if not bool(active[offset]):
         if self._feat_run is not None:
           self._feat_raw.append(self._feat_run)
           self._feat_run = None
         continue
-      sign = 1 if profile.kappa[i] > 0 else -1
+      sign = int(signs[offset])
+      s_i = float(profile.s[i])
       if self._feat_run is None:
-        self._feat_run = [float(profile.s[i]), float(profile.s[i]), sign]
+        self._feat_run = [s_i, s_i, sign]
       elif self._feat_run[2] == sign:
-        self._feat_run[1] = float(profile.s[i])
+        self._feat_run[1] = s_i
       else:
         self._feat_raw.append(self._feat_run)
-        self._feat_run = [float(profile.s[i]), float(profile.s[i]), sign]
+        self._feat_run = [s_i, s_i, sign]
     note_work(end - self._feat_i)
     self._feat_i = end
     if self._feat_i < n:
@@ -546,6 +566,7 @@ class _ProfileBuilder:
     if self._merge_i >= n:
       self._dpsi_i = 0
       self._features_out = []
+      self._feature_ends = []
       self.stage = 'dpsi'
 
   def _dpsi_slice(self) -> None:
@@ -562,11 +583,12 @@ class _ProfileBuilder:
         if sign > 0 and RIGHT_TURN_SHIFT_M:
           start = max(0.0, start - RIGHT_TURN_SHIFT_M)
         self._features_out.append((start, stop, sign, float(dpsi)))
+        self._feature_ends.append(float(stop))
     note_work(max(1, end - self._dpsi_i))
     self._dpsi_i = end
     if self._dpsi_i >= n:
       profile.features = self._features_out
-      profile.feature_ends = np.array([f[1] for f in profile.features], dtype=np.float64) if profile.features else np.zeros(0)
+      profile.feature_ends = np.asarray(self._feature_ends, dtype=np.float64) if self._feature_ends else np.zeros(0)
       profile.ready = True
       self.done = True
 
@@ -589,13 +611,16 @@ class AlongTrackEstimator:
     self._scan_i = 0
     self._scan_best_i = 0
     self._scan_best_d = 1e18
+    self._scan_cands = []
     self._pending_fix = None
+    self._pending_sent = None
+    self._fresh_route = True
 
   def predict(self, v_ego: float) -> None:
     step = max(float(v_ego), 0.0) * DT_CTRL
     self.s_est += step
     self.dr_since_fix += step
-    if self.dr_since_fix > DR_MAX_M:
+    if self.search_pending or self.dr_since_fix > DR_MAX_M:
       self.available = False
 
   def correct(self, profile: RouteCurvatureProfile, fix_xy, bearing_deg, speed: float,
@@ -605,14 +630,11 @@ class AlongTrackEstimator:
     if full_search or not self._have_fix:
       if not self._advance_coarse(profile, fix_xy):
         self.search_pending = True
+        self.available = False
         self._pending_fix = (fix_xy, bearing_deg, speed, bearing_acc_deg, t_now, t_fix)
         return
-      if len(profile.coarse_s) == 0:
-        s_lo, s_hi = 0.0, min(float(profile.s[-1]), 2.0 * REFINE_HALF_M)
-      else:
-        s_best = float(profile.coarse_s[self._scan_best_i])
-        s_lo, s_hi = max(0.0, s_best - REFINE_HALF_M), s_best + REFINE_HALF_M
-      s_fix, xtrack = profile.project(fix_xy, s_lo, s_hi)
+      s_fix, xtrack = self._choose_match(profile, fix_xy, bearing_deg, speed, bearing_acc_deg)
+      self._clear_search()
     else:
       s_lo, s_hi = self.s_est - 15.0, self.s_est + 30.0
       s_fix, xtrack = profile.project(fix_xy, s_lo, s_hi)
@@ -643,38 +665,108 @@ class AlongTrackEstimator:
       self._on_count = 0
       if self._off_count >= 2:
         self.on_route = False
+      if self._off_count >= OFF_ROUTE_RESEARCH:
+        # A bad branch match must not pin the rest of the route. Search again.
+        self._have_fix = False
+        self.on_route = False
+        self._fresh_route = False
     elif on:
       self._on_count += 1
       self._off_count = 0
       if self._on_count >= 2:
         self.on_route = True
-    self.available = self.on_route and self.dr_since_fix <= DR_MAX_M
+        self._fresh_route = False
+    self.available = (not self.search_pending) and self.on_route and self.dr_since_fix <= DR_MAX_M
+
+  def _clear_search(self) -> None:
+    self.search_pending = False
+    self._pending_fix = None
+    self._scan_i = 0
+    self._scan_best_i = 0
+    self._scan_best_d = 1e18
+    self._scan_cands = []
 
   def _advance_coarse(self, profile: RouteCurvatureProfile, fix_xy) -> bool:
     n = len(profile.coarse_s)
     if n == 0:
       self._scan_best_i = 0
+      self._scan_cands = []
       return True
+    if self._scan_i == 0:
+      self._scan_cands = []
+      self._scan_best_d = 1e18
+      self._scan_best_i = 0
     end = min(n, self._scan_i + COARSE_SCAN)
     dx = profile.coarse_x[self._scan_i:end] - float(fix_xy[0])
     dy = profile.coarse_y[self._scan_i:end] - float(fix_xy[1])
     d2 = dx * dx + dy * dy
     note_work(end - self._scan_i)
-    j = int(np.argmin(d2))
-    if float(d2[j]) < self._scan_best_d:
-      self._scan_best_d = float(d2[j])
-      self._scan_best_i = self._scan_i + j
+    for local_i, dist2 in enumerate(d2):
+      self._note_candidate(self._scan_i + local_i, float(dist2))
     self._scan_i = end
     if self._scan_i < n:
       return False
     self._scan_i = 0
     return True
 
-  def continue_search(self, profile: RouteCurvatureProfile) -> None:
+  def _note_candidate(self, index: int, dist2: float) -> None:
+    if dist2 < self._scan_best_d:
+      self._scan_best_d = dist2
+      self._scan_best_i = index
+    cands = self._scan_cands
+    if len(cands) < COARSE_CANDIDATES:
+      cands.append((dist2, index))
+      return
+    worst_i = max(range(len(cands)), key=lambda i: cands[i][0])
+    if dist2 < cands[worst_i][0]:
+      cands[worst_i] = (dist2, index)
+
+  def _choose_match(self, profile: RouteCurvatureProfile, fix_xy, bearing_deg, speed, bearing_acc_deg):
+    if len(profile.coarse_s) == 0:
+      return profile.project(fix_xy, 0.0, min(float(profile.s[-1]), 2.0 * REFINE_HALF_M))
+    slack2 = (math.sqrt(max(self._scan_best_d, 0.0)) + CANDIDATE_SLACK_M) ** 2
+    indexes = [idx for dist2, idx in self._scan_cands if dist2 <= slack2]
+    if self._scan_best_i not in indexes:
+      indexes.append(self._scan_best_i)
+    heading_known = self._heading_usable(bearing_deg, speed, bearing_acc_deg)
+    refined = []
+    for idx in indexes:
+      s_best = float(profile.coarse_s[idx])
+      s_lo, s_hi = max(0.0, s_best - REFINE_HALF_M), s_best + REFINE_HALF_M
+      s_fix, xtrack = profile.project(fix_xy, s_lo, s_hi)
+      heading_err = self._heading_error(profile, s_fix, bearing_deg) if heading_known else None
+      refined.append((s_fix, xtrack, heading_err))
+    agreed = [row for row in refined if row[2] is None or row[2] <= HEADING_AGREE_DEG]
+    pool = agreed or refined
+    if not self._fresh_route:
+      # Stay with the odometry prediction unless another branch is clearly closer.
+      pool.sort(key=lambda row: (abs(row[0] - self.s_est) > 40.0, row[1], abs(row[0] - self.s_est)))
+      return pool[0][0], pool[0][1]
+    best_x = min(row[1] for row in pool)
+    close = [row for row in pool if row[1] <= best_x + 3.0]
+    if self._fresh_route:
+      close.sort(key=lambda row: (row[0], row[1]))
+    else:
+      close.sort(key=lambda row: (row[1], row[0]))
+    return close[0][0], close[0][1]
+
+  def _heading_usable(self, bearing_deg, speed, bearing_acc_deg) -> bool:
+    if bearing_deg is None or not _finite(bearing_deg) or float(speed) <= 5.0:
+      return False
+    if bearing_acc_deg is not None and _finite(bearing_acc_deg) and float(bearing_acc_deg) >= 20.0:
+      return False
+    return True
+
+  def _heading_error(self, profile: RouteCurvatureProfile, s_fix: float, bearing_deg) -> float:
+    tangent = math.degrees(profile.psi_at(s_fix)) % 360.0
+    return abs(_wrap_deg(float(bearing_deg) - tangent))
+
+  def continue_search(self, profile: RouteCurvatureProfile, t_now: float | None = None) -> None:
     if not self.search_pending or self._pending_fix is None or not profile.ready:
       return
-    fix_xy, bearing, speed, bacc, t_now, t_fix = self._pending_fix
-    self.correct(profile, fix_xy, bearing, speed, bacc, t_now, t_fix, full_search=True)
+    fix_xy, bearing, speed, bacc, _t_now, t_fix = self._pending_fix
+    now = float(_t_now if t_now is None else t_now)
+    self.correct(profile, fix_xy, bearing, speed, bacc, now, t_fix, full_search=True)
 
   def sync_onset(self, profile: RouteCurvatureProfile, kappa_meas: float) -> None:
     feature = _next_feature(profile, self.s_est)
@@ -795,8 +887,9 @@ class _RouteBuild:
     self.key = None
     self.coords = []
     self.cursor = 0
-    self.local_x = []
-    self.local_y = []
+    self.local_x = np.zeros(0)
+    self.local_y = np.zeros(0)
+    self.local_n = 0
     self.profile = RouteCurvatureProfile()
     self.changed = False
     self._builder = None
@@ -817,8 +910,9 @@ class _RouteBuild:
       self.key = key
       self.coords = coords
       self.cursor = 0
-      self.local_x = []
-      self.local_y = []
+      self.local_x = np.empty(n)
+      self.local_y = np.empty(n)
+      self.local_n = 0
       self.profile = RouteCurvatureProfile()
       self._builder = None
       self.changed = True
@@ -832,17 +926,21 @@ class _RouteBuild:
     try:
       n = len(self.coords)
       origin = (float(self.coords[0].longitude), float(self.coords[0].latitude))
+      converted = False
       while self.cursor < n and time.perf_counter() < deadline and cycle_work() < MAX_CYCLE_WORK:
         end = min(n, self.cursor + ROUTE_CHUNK)
         chunk = [(float(self.coords[i].longitude), float(self.coords[i].latitude)) for i in range(self.cursor, end)]
         local = local_meters(chunk, origin)
-        self.local_x.extend(float(p[0]) for p in local)
-        self.local_y.extend(float(p[1]) for p in local)
-        note_work(end - self.cursor)
+        count = end - self.cursor
+        self.local_x[self.local_n:self.local_n + count] = local[:, 0]
+        self.local_y[self.local_n:self.local_n + count] = local[:, 1]
+        self.local_n += count
+        note_work(count)
         self.cursor = end
-      if self.cursor >= n and self._builder is None and len(self.local_x) >= 2:
-        self._builder = _ProfileBuilder(self.local_x, self.local_y)
-      if self._builder is not None and not self._builder.done:
+        converted = True
+      if self.cursor >= n and self._builder is None and self.local_n >= 2:
+        self._builder = _ProfileBuilder(self.local_x[:self.local_n], self.local_y[:self.local_n])
+      if not converted and self._builder is not None and not self._builder.done:
         remain = deadline - time.perf_counter()
         if remain > 0.0:
           self._builder.step(remain)
@@ -995,8 +1093,13 @@ class NavTurnAssist:
       now_ns = int(sm.logMonoTime['carState'])
     except (KeyError, TypeError, AttributeError):
       now_ns = 0
+    now_s = now_ns * 1e-9 if now_ns else 0.0
     if allow_search and self._est.search_pending:
-      self._est.continue_search(self._route.profile)
+      self._est.continue_search(self._route.profile, now_s)
+      if not self._est.search_pending and self._est._pending_sent is not None:
+        # The finished search consumed this fix. Do not count it again.
+        self._est._last_fix_mono = self._est._pending_sent
+        self._est._pending_sent = None
     fix = fresh_gps(sm, now_ns if now_ns else 0) if allow_search else None
     if fix is not None:
       _service, msg, sent = fix
@@ -1006,12 +1109,14 @@ class NavTurnAssist:
           local = local_meters([[float(msg.longitude), float(msg.latitude)]], self._route.profile.origin)[0]
           bearing = getattr(msg, 'bearingDeg', None)
           bacc = getattr(msg, 'bearingAccuracyDeg', getattr(msg, 'bearingAccuracy', None))
+          self._est._pending_sent = sent
           self._est.correct(
             self._route.profile, local, bearing, v_ego, bacc,
-            now_ns * 1e-9, sent * 1e-9, full_search=not self._est._have_fix,
+            now_s, sent * 1e-9, full_search=not self._est._have_fix,
           )
           if not self._est.search_pending:
             self._est._last_fix_mono = sent
+            self._est._pending_sent = None
     self._est.sync_onset(self._route.profile, float(curvature))
     self._integrate_heading(CS, curvature)
 
@@ -1049,7 +1154,7 @@ class NavTurnAssist:
   def _can_assist(self, CS, sm, active) -> bool:
     if not active or not self._enabled or not self._dest:
       return False
-    if not self._route.profile.ready or not self._est.available:
+    if not self._route.profile.ready or not self._est.available or self._est.search_pending:
       return False
     try:
       if not (sm.valid['navInstruction'] and sm.alive['navInstruction']):

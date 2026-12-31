@@ -505,17 +505,19 @@ def test_loop_and_s_curve_stay_engaged_with_later_left_turn():
   assert out > 0.0
   assert assist._cancelled == set()
 
-  # Right curve followed by a left curve. The later left turn must not cancel the right curve.
+  # Right turn, then a left turn: east, south, then east again.
   xs = list(np.arange(0.0, 40.0, 2.0))
   ys = [0.0] * len(xs)
   for d in np.arange(2.0, 30.0, 2.0):
     xs.append(40.0)
     ys.append(-d)
   for d in np.arange(2.0, 40.0, 2.0):
-    xs.append(40.0 - d)
+    xs.append(40.0 + d)
     ys.append(-30.0)
   scurve = RouteCurvatureProfile.from_local_xy(xs, ys)
   assert len(scurve.features) >= 2
+  assert scurve.features[0][2] > 0
+  assert scurve.features[1][2] < 0
   assist, _ = _assist_on_corner()
   assist._route.profile = scurve
   right = scurve.features[0]
@@ -562,27 +564,165 @@ def test_param_read_failure_defaults_on():
   assert assist._enabled is True
 
 
-def test_fifty_km_route_cycle_stays_under_1ms():
+@pytest.mark.parametrize('kind,km', [('straight', 50.0), ('straight', 300.0), ('noisy', 50.0), ('noisy', 300.0)])
+def test_route_build_cycle_stays_under_1ms(kind, km):
   import time
-  # 50 km eastbound on the equator, one point every 20 m. No real place coordinates.
-  n = 2501
-  coords = [SimpleNamespace(longitude=(i * 20.0) / 111320.0, latitude=0.0) for i in range(n)]
+  from openpilot.selfdrive.controls.lib.nav_turn_assist import reset_cycle_work
+  coords = _noisy_coords(km) if kind == 'noisy' else _straight_coords(km)
   route = SimpleNamespace(coordinates=coords)
   build = _RouteBuild()
   build.observe(route)
   peak = 0.0
   cycles = 0
-  while not build.profile.ready and cycles < 20000:
-    from openpilot.selfdrive.controls.lib.nav_turn_assist import reset_cycle_work
+  while not build.profile.ready and cycles < 80000:
     reset_cycle_work()
     started = time.perf_counter()
     build.step()
     peak = max(peak, time.perf_counter() - started)
     cycles += 1
   assert build.profile.ready
-  assert float(build.profile.s[-1]) > 49000.0
+  assert float(build.profile.s[-1]) > km * 1000.0 * 0.98
   assert peak < 0.001
   assert cycles > 1
+
+
+def _drive_moving_route(km, speed=12.0, seconds=8.0):
+  """Build a long equator route, then feed moving GPS fixes and return the assist."""
+  import time
+  coords = _straight_coords(km, step_m=20.0)
+  # A right turn 80 m along the route, so a stuck first match cannot engage it later.
+  turn_i = 4
+  for j in range(turn_i, len(coords)):
+    coords[j] = SimpleNamespace(longitude=coords[turn_i].longitude, latitude=-((j - turn_i) * 20.0) / 111320.0)
+  # Keep the published route long: after the short south leg, continue east.
+  # The turn itself is enough to see whether assist follows fresh GPS.
+  params = SimpleNamespace(get_bool=lambda key: True, get=lambda key: {'latitude': 0.0, 'longitude': 0.01})
+  assist = NavTurnAssist(params, SimpleNamespace(brand='hyundai'))
+  route = SimpleNamespace(coordinates=coords)
+  cs = SimpleNamespace(vEgo=speed, steeringTorque=0.0, steeringPressed=False, steeringAngleDeg=0.0, steeringRateDeg=0.0)
+  pending_available = []
+  t0 = 2.0
+  cycles = int(seconds / DT_CTRL)
+  built = False
+  for i in range(40000):
+    sm = _MapSM(distance=80.0)
+    sm.valid['navRoute'] = True
+    sm.valid['gpsLocation'] = True
+    sm.data['navRoute'] = route
+    sm.data['gpsLocation'] = SimpleNamespace(
+      longitude=0.0, latitude=0.0, hasFix=True, bearingDeg=90.0, horizontalAccuracy=3.0, bearingAccuracyDeg=5.0,
+    )
+    sm.logMonoTime['carState'] = int((t0 + i * DT_CTRL) * 1e9)
+    sm.logMonoTime['gpsLocation'] = sm.logMonoTime['carState']
+    assist.update(0.0, cs, sm, 0.0, _VM(), SimpleNamespace(angleOffsetDeg=0.0, roll=0.0), 0.2, True)
+    if assist._est.search_pending:
+      pending_available.append(assist._est.available)
+    if assist._route.profile.ready and assist._est._have_fix and not assist._est.search_pending:
+      built = True
+      break
+  assert built
+  assert pending_available
+  assert all(flag is False for flag in pending_available)
+  # Move along the first leg, then into the turn, with a new fix every second.
+  s_true = 0.0
+  last_fix_mono = assist._est._last_fix_mono
+  engaged = False
+  moved_at = None
+  for step in range(int(seconds)):
+    for k in range(int(1.0 / DT_CTRL)):
+      s_true = speed * (step + k * DT_CTRL)
+      lon = min(s_true, 80.0) / 111320.0
+      lat = 0.0 if s_true <= 80.0 else -(s_true - 80.0) / 111320.0
+      bearing = 90.0 if s_true <= 80.0 else 180.0
+      now = t0 + 100.0 + step + k * DT_CTRL
+      sm = _MapSM(distance=max(0.0, 80.0 - s_true))
+      sm.valid['navRoute'] = True
+      sm.valid['gpsLocation'] = True
+      sm.data['navRoute'] = route
+      sm.data['gpsLocation'] = SimpleNamespace(
+        longitude=lon, latitude=lat, hasFix=True, bearingDeg=bearing, horizontalAccuracy=3.0, bearingAccuracyDeg=5.0,
+      )
+      sm.logMonoTime['carState'] = int(now * 1e9)
+      sm.logMonoTime['gpsLocation'] = int(now * 1e9)
+      out = assist.update(0.0, cs, sm, 0.02 if s_true > 70.0 else 0.0, _VM(),
+                          SimpleNamespace(angleOffsetDeg=0.0, roll=0.0), 0.2, True)
+      if assist._est.search_pending:
+        assert assist._est.available is False
+      if out > 0.01:
+        engaged = True
+      if moved_at is None and s_true >= 60.0:
+        moved_at = assist._est.s_est
+    assert assist._est._last_fix_mono != last_fix_mono
+    last_fix_mono = assist._est._last_fix_mono
+  assert moved_at is not None and moved_at > 40.0
+  assert abs(assist._est.s_est - s_true) < 8.0
+  assert assist._est._have_fix
+  assert not assist._est.search_pending
+  return assist, engaged, s_true
+
+
+@pytest.mark.parametrize('km', [10.0, 300.0])
+def test_long_route_tracks_moving_gps(km):
+  assist, engaged, s_true = _drive_moving_route(km, speed=12.0, seconds=8.0)
+  assert s_true > 60.0
+  assert abs(assist._est.s_est - s_true) < 8.0
+  # After the car reaches the turn, fresh GPS must let the assist engage.
+  assert engaged
+
+
+def _match_profile(profile, xy, bearing, speed=12.0):
+  est = AlongTrackEstimator()
+  est.correct(profile, xy, bearing, speed, 5.0, 1.0, 1.0, full_search=True)
+  guard = 0
+  while est.search_pending and guard < 10000:
+    est.continue_search(profile, 1.0)
+    guard += 1
+  assert not est.search_pending
+  return est
+
+
+def test_out_and_back_match_keeps_outbound_heading():
+  xs, ys = [], []
+  for x in np.arange(0.0, 400.0, 4.0):
+    xs.append(float(x))
+    ys.append(0.0)
+  for y in np.arange(2.0, 14.0, 2.0):
+    xs.append(400.0)
+    ys.append(float(y))
+  for x in np.arange(398.0, -1.0, -4.0):
+    xs.append(float(x))
+    ys.append(12.0)
+  profile = RouteCurvatureProfile.from_local_xy(xs, ys)
+  # Car on the outbound leg, heading east. The return leg is 12 m north.
+  est = _match_profile(profile, (120.0, 0.4), 90.0)
+  assert est.s_est < 200.0
+  assert est.xtrack < 3.0
+
+
+def test_parallel_road_match_stays_on_route():
+  xs, ys = [], []
+  for x in np.arange(0.0, 300.0, 4.0):
+    xs.append(float(x))
+    ys.append(0.0)
+  # Later the route runs on a parallel road 12 m north.
+  xs.append(300.0)
+  ys.append(12.0)
+  for x in np.arange(300.0, 600.0, 4.0):
+    xs.append(float(x))
+    ys.append(12.0)
+  profile = RouteCurvatureProfile.from_local_xy(xs, ys)
+  est = _match_profile(profile, (150.0, 0.5), 90.0)
+  assert est.s_est < 280.0
+  assert est.xtrack < 3.0
+  # Continuity: after the first match, a later fix stays on the same leg.
+  est.s_est = 160.0
+  est._have_fix = True
+  est.correct(profile, (170.0, 0.4), 90.0, 12.0, 5.0, 2.0, 2.0, full_search=True)
+  guard = 0
+  while est.search_pending and guard < 10000:
+    est.continue_search(profile, 2.0)
+    guard += 1
+  assert est.s_est < 280.0
 
 
 def test_sign_convention_right_is_positive():
