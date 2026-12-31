@@ -1,28 +1,30 @@
 """Manual lane-hint supplements stored in the NavLaneHintManual Params JSON.
 
 Priority for hint start distance: manual match > Mapbox/provider > 300 m default.
+Params flag: PERSISTENT | DONT_LOG (coordinates must not enter route logs).
 
 How to fill the list (no on-device editor yet)
 --------------------------------------------
 Params key: NavLaneHintManual (JSON array), same persistence style as NavFavorites.
 
-Each entry:
+Each entry stores the FORK / ramp location (not a car pose):
   {
-    "latitude": <float>,
+    "latitude": <float>,                   # fork coordinates
     "longitude": <float>,
-    "approachHeadingDeg": <float 0-360>,   # bearing when approaching the fork
+    "approachHeadingDeg": <float 0-360>,   # approach heading into the fork
     "direction": "left" | "right",
     "distanceFromLastIntersectionM": <float>,  # meters; used as arrow start
     "targetLane": <int>,                   # optional 1-based; shows "N차로로"
     "motorway": <bool>                     # optional; if true start at 1000 m
   }
 
-Match rule: ego position within POSITION_MATCH_M of the entry AND approach
-heading within HEADING_MATCH_DEG (avoids the opposite carriageway).
+Match rule (from up to 1000 m before the maneuver): fork coordinates from
+navLaneHintContext within POSITION_MATCH_M of the entry AND approach heading
+within HEADING_MATCH_DEG.
 
-Auto-record: when a fork/ramp is passed without provider intersection info,
-nav UI may append {lat, lon, approachHeadingDeg, direction} (deduped). Add
-distanceFromLastIntersectionM / targetLane later by editing the JSON on device.
+Auto-record: when a fork/ramp is passed without provider motorway/intersection
+info, nav UI appends {fork lat/lon, approachHeadingDeg, direction} once per
+maneuver id (deduped). Add distanceFromLastIntersectionM / targetLane later.
 
 Do NOT commit real location data — this repo is public. Tests use synthetic
 coordinates only.

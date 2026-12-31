@@ -15,10 +15,27 @@ class _Instr:
 
 
 class _HintCtx:
-  def __init__(self, is_motorway=False, has_last=False, last_to_maneuver=0.0):
+  def __init__(
+    self,
+    is_motorway=False,
+    has_last=False,
+    last_to_maneuver=0.0,
+    maneuver_id='',
+    has_location=False,
+    latitude=0.0,
+    longitude=0.0,
+    heading=90.0,
+    motorway_segment_length_m=0.0,
+  ):
     self.isMotorway = is_motorway
     self.hasLastIntersection = has_last
     self.lastIntersectionToManeuverM = last_to_maneuver
+    self.maneuverId = maneuver_id
+    self.hasManeuverLocation = has_location
+    self.maneuverLatitude = latitude
+    self.maneuverLongitude = longitude
+    self.approachHeadingDeg = heading
+    self.motorwaySegmentLengthM = motorway_segment_length_m
 
 
 class _CarState:
@@ -111,6 +128,10 @@ class TestResolveStart:
       manual_distance_m=None,
     ) == HINT_START_MOTORWAY_M
     assert resolve_arrow_start_m(
+      is_motorway=True, has_last_intersection=False, last_intersection_to_maneuver_m=0.0,
+      manual_distance_m=None, motorway_segment_length_m=600.0,
+    ) == 600.0
+    assert resolve_arrow_start_m(
       is_motorway=False, has_last_intersection=True, last_intersection_to_maneuver_m=1500.0,
       manual_distance_m=None,
     ) == HINT_START_MOTORWAY_M
@@ -130,16 +151,22 @@ class TestExceptions:
 
 
 class TestStartAndStages:
-  def test_no_data_starts_at_300_already_in_large_band(self):
-    # Default start (300 m) is inside the 500 m large band, so first show is large.
+  def test_surface_unknown_text_then_arrow(self):
+    # Kakao / no intersection: text 1000→300, arrow from 300.
     ctx = _HintCtx(has_last=False)
-    st = _advisor(instruction=_Instr(distance=400.0), hint_ctx=ctx).state()
-    assert st.stage == HintStage.none  # outside 300 m default
+    st = _advisor(instruction=_Instr(distance=1100.0), hint_ctx=ctx).state()
+    assert st.stage == HintStage.none
+    assert st.text == ""
+
+    st = _advisor(instruction=_Instr(distance=800.0), hint_ctx=ctx).state()
+    assert st.direction == 1
+    assert st.stage == HintStage.none
+    assert st.text == "직진 차로 중 가장 오른쪽으로"
 
     st = _advisor(instruction=_Instr(distance=250.0), hint_ctx=ctx).state()
     assert st.direction == 1
     assert st.stage == HintStage.large
-    assert st.distance_m == 250.0
+    assert st.text == ""
 
   def test_motorway_small_then_large(self):
     ctx = _HintCtx(is_motorway=True)
@@ -150,8 +177,15 @@ class TestStartAndStages:
     st = _advisor(instruction=_Instr(distance=400.0), hint_ctx=ctx).state()
     assert st.stage == HintStage.large
 
+  def test_motorway_segment_caps_start(self):
+    ctx = _HintCtx(is_motorway=True, motorway_segment_length_m=600.0)
+    st = _advisor(instruction=_Instr(distance=800.0), hint_ctx=ctx).state()
+    assert st.stage == HintStage.none  # outside 600 m segment
+    st = _advisor(instruction=_Instr(distance=550.0), hint_ctx=ctx).state()
+    assert st.stage == HintStage.small
+
   def test_text_only_while_intersection_remains(self):
-    # Last intersection 200 m before maneuver; ego still 600 m out.
+    # Mapbox last intersection 200 m before maneuver; ego still 600 m out.
     ctx = _HintCtx(has_last=True, last_to_maneuver=200.0)
     st = _advisor(instruction=_Instr(modifier='right', distance=600.0), hint_ctx=ctx).state()
     assert st.direction == 1
@@ -167,12 +201,13 @@ class TestStartAndStages:
     assert st.stage == HintStage.large
     assert st.text == ""
 
-  def test_manual_overrides_default(self):
+  def test_manual_overrides_by_fork_coords(self):
     manual = [{
-      'latitude': 0.0, 'longitude': 0.0, 'approachHeadingDeg': 90.0, 'direction': 'right',
+      'latitude': 1.0, 'longitude': 2.0, 'approachHeadingDeg': 90.0, 'direction': 'right',
       'distanceFromLastIntersectionM': 700.0, 'targetLane': 3,
     }]
-    ctx = _HintCtx(has_last=False)
+    # Car is elsewhere; fork coords in context match the manual entry.
+    ctx = _HintCtx(has_last=False, has_location=True, latitude=1.0, longitude=2.0, heading=90.0)
     st = _advisor(
       instruction=_Instr(distance=650.0),
       hint_ctx=ctx,
@@ -181,26 +216,31 @@ class TestStartAndStages:
     ).state()
     assert st.stage == HintStage.small
 
-  def test_manual_lane_text_while_waiting(self):
+  def test_manual_200_and_text_band(self):
     manual = [{
       'latitude': 0.0, 'longitude': 0.0, 'approachHeadingDeg': 90.0, 'direction': 'right',
       'distanceFromLastIntersectionM': 200.0, 'targetLane': 2,
     }]
-    # Still before last intersection per provider, so text phase; lane label from manual.
-    ctx = _HintCtx(has_last=True, last_to_maneuver=200.0)
+    ctx = _HintCtx(has_last=False, has_location=True, latitude=0.0, longitude=0.0, heading=90.0)
     st = _advisor(
       instruction=_Instr(distance=600.0),
       hint_ctx=ctx,
       manual=manual,
-      gps=_Gps(0.0, 0.0, 90.0),
     ).state()
     assert st.stage == HintStage.none
     assert st.text == "2차로로"
+    st = _advisor(
+      instruction=_Instr(distance=180.0),
+      hint_ctx=ctx,
+      manual=manual,
+    ).state()
+    assert st.stage == HintStage.large
+    assert st.text == ""
 
 
 class TestBlinkerStateMachine:
   def test_same_direction_blinker_hides_then_small_only(self):
-    ctx = _HintCtx(has_last=False)
+    ctx = _HintCtx(has_last=False, maneuver_id='fork-a')
     advisor = _advisor(
       instruction=_Instr(distance=200.0),
       hint_ctx=ctx,
@@ -218,22 +258,24 @@ class TestBlinkerStateMachine:
     assert st.direction == 1
     assert st.stage == HintStage.small  # even within 500 m, stay small after blinker
 
-  def test_instruction_change_resets(self):
-    ctx = _HintCtx(has_last=False)
+  def test_maneuver_id_change_resets_even_same_type(self):
+    ctx1 = _HintCtx(has_last=False, maneuver_id='fork-1')
     advisor = _advisor(
       instruction=_Instr(mtype='fork', modifier='right', distance=200.0),
-      hint_ctx=ctx,
+      hint_ctx=ctx1,
       car_state=_CarState(right_blinker=True),
     )
     assert advisor.state().direction == 0
+    # Same type/modifier, new maneuver id → large allowed again.
+    ctx2 = _HintCtx(has_last=False, maneuver_id='fork-2')
     advisor._sm = _SM(
-      instruction=_Instr(mtype='merge', modifier='left', distance=200.0),
-      hint_ctx=ctx,
+      instruction=_Instr(mtype='fork', modifier='right', distance=200.0),
+      hint_ctx=ctx2,
       car_state=_CarState(),
     )
     st = advisor.state()
-    assert st.direction == -1
-    assert st.stage == HintStage.large  # fresh instruction: large allowed again
+    assert st.direction == 1
+    assert st.stage == HintStage.large
 
 
 class TestControlsHasNoNav:

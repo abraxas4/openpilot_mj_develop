@@ -103,8 +103,19 @@ KAKAO_GUIDE_TYPE_MAP: dict[int, tuple[str, str]] = {
 }
 
 
-def map_kakao_guide_type(guide_type: int) -> tuple[str, str]:
-  return KAKAO_GUIDE_TYPE_MAP.get(int(guide_type), ('continue', 'straight'))
+# Undirected exit/entry types: side comes from Korean guidance when present.
+_UNDIRECTED_SIDE_TYPES = {7, 10, 42, 45}
+
+
+def map_kakao_guide_type(guide_type: int, guidance: str = '') -> tuple[str, str]:
+  mtype, mmod = KAKAO_GUIDE_TYPE_MAP.get(int(guide_type), ('continue', 'straight'))
+  if int(guide_type) in _UNDIRECTED_SIDE_TYPES and not mmod:
+    text = guidance or ''
+    if '오른쪽' in text:
+      mmod = 'right'
+    elif '왼쪽' in text:
+      mmod = 'left'
+  return mtype, mmod
 
 
 def decode_vertexes(vertexes) -> np.ndarray:
@@ -175,9 +186,9 @@ def kakao_response_to_steps(payload: dict[str, Any]) -> list[dict[str, Any]]:
 
       distance = float(g1.get('distance') or 0.0)
       duration = float(g1.get('duration') or 0.0)
-      mtype, mmod = map_kakao_guide_type(int(g1.get('type') or 0))
       guidance = str(g1.get('guidance') or g1.get('name') or '')
       name = str(g1.get('name') or '')
+      mtype, mmod = map_kakao_guide_type(int(g1.get('type') or 0), guidance)
 
       # Banner for the maneuver at the end of this step (Kakao guidance text).
       banners = [{
@@ -206,8 +217,10 @@ def kakao_response_to_steps(payload: dict[str, Any]) -> list[dict[str, Any]]:
             'guidance': guidance,
             'name': name,
             'distance': distance,
+            'x': float(g1.get('x') or 0.0),
+            'y': float(g1.get('y') or 0.0),
           },
-          # Guides strictly before the maneuver at end of this step (for last-intersection search).
+          # Guides from section start through the step start (for motorway-segment calc).
           'prior_guides': [
             {
               'type': int(g.get('type') or 0),
@@ -265,17 +278,32 @@ class KakaoRoutingProvider:
     try:
       resp = requests.get(KAKAO_DIRECTIONS_URL, params=query, headers=headers, timeout=DEFAULT_TIMEOUT_S)
       if resp.status_code != 200:
+        # Status only — never log the key or coordinates (public repo / DONT_LOG hygiene).
+        _log_kakao_failure(status_code=resp.status_code)
         return None
       payload = resp.json()
-    except (requests.exceptions.RequestException, ValueError):
+    except (requests.exceptions.RequestException, ValueError) as e:
+      status = getattr(getattr(e, 'response', None), 'status_code', None)
+      _log_kakao_failure(status_code=status)
       return None
 
     routes = payload.get('routes') if isinstance(payload, dict) else None
     if not isinstance(routes, list) or not routes:
+      _log_kakao_failure(status_code=200, result='empty_routes')
       return None
     result_code = routes[0].get('result_code') if isinstance(routes[0], dict) else None
     if result_code not in (None, 0, '0'):
+      _log_kakao_failure(status_code=200, result_code=result_code)
       return None
 
     steps = kakao_response_to_steps(payload)
     return steps or None
+
+
+def _log_kakao_failure(**kwargs) -> None:
+  """Log HTTP/result failure without key or coordinates. Soft-fail if swaglog unavailable."""
+  try:
+    from openpilot.common.swaglog import cloudlog
+    cloudlog.event("kakao directions failed", error=True, **kwargs)
+  except Exception:
+    pass

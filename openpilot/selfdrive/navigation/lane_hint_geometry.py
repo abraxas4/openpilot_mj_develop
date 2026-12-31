@@ -1,19 +1,27 @@
-"""Provider-agnostic last-intersection distance for lane-change hints.
+"""Provider-agnostic last-intersection / motorway info for lane-change hints.
 
 Interface output for the UI (via navLaneHintContext):
   last_intersection_to_maneuver_m: meters from the last known intersection
     before the maneuver to the maneuver itself, or None if unknown.
   is_motorway: True only when the provider is confident.
+  motorway_segment_length_m: continuous expressway length before the maneuver
+    (arrow start = min(1000, this) when known).
 
-When None: UI falls back to manual Params value, else the 300 m default.
+When last intersection is None: UI uses text from 1000→arrow_start, then arrow
+(arrow_start = manual or 300 m default).
 
-Kakao: use guide name/guidance keywords (사거리/교차로/…) and road-name /
-guide-type hints for motorway/city-expressway. Does NOT invent signal timing.
-Mapbox: traffic_signal only (sparse in Korea); never infers motorway from classes.
+Kakao limitations (honest):
+  - Does NOT treat named prior guides (사거리/…) as last intersection —
+    Kakao omits pass-through intersections, so that would over-trigger 1000 m.
+  - Motorway only when a prior expressway/IC ENTRY starts a continuous segment
+    ending at the fork, OR the maneuver itself is an EXIT (driver is on MW).
+  - ENTRY maneuvers (surface → expressway) are NOT motorway.
+Mapbox: traffic_signal only; never infers motorway from classes.
 """
 from __future__ import annotations
 
 import abc
+import math
 import re
 from dataclasses import dataclass
 
@@ -21,21 +29,19 @@ import numpy as np
 
 from openpilot.selfdrive.navigation.route import along_path
 
-# Guide / road text that suggests a named intersection (Korean).
-_INTERSECTION_RE = re.compile(
-  r'(사거리|삼거리|오거리|교차로|네거리|로터리|회전교차로)'
-)
-# Road / guidance text that suggests motorway or city expressway.
+# Road / guidance text that suggests motorway or city expressway (name matching).
 _MOTORWAY_RE = re.compile(
   r'(고속도로|도시고속도로|고속화도로|도시고속|자동차전용)'
 )
+# Guidance that indicates entering an expressway / IC (starts a MW segment).
+_ENTRY_GUIDANCE_RE = re.compile(
+  r'(고속도로\s*입구|도시고속도로\s*입구|고속화도로\s*입구|IC\s*입구|입구)'
+)
 
-# Kakao guide types that imply motorway / city-expressway context.
-_KAKAO_MOTORWAY_TYPES = {
-  7, 8, 9, 10, 11, 12,  # highway in/out
-  42, 43, 44, 45, 46, 47,  # city expressway IC
-  48, 49,  # highway fork
-}
+# Kakao guide types: expressway / city-expressway ENTRY (start of MW segment when PRIOR).
+_KAKAO_ENTRY_TYPES = {10, 11, 12, 45, 46, 47, 48, 49}
+# EXIT at the maneuver itself ⇒ driver is on the expressway.
+_KAKAO_EXIT_TYPES = {7, 8, 9, 42, 43, 44}
 
 
 @dataclass(frozen=True)
@@ -43,6 +49,12 @@ class LaneHintRouteInfo:
   """Provider-agnostic snapshot for one approach to a lane-intent maneuver."""
   last_intersection_to_maneuver_m: float | None
   is_motorway: bool = False
+  motorway_segment_length_m: float | None = None
+  maneuver_id: str = ""
+  has_maneuver_location: bool = False
+  maneuver_latitude: float = 0.0
+  maneuver_longitude: float = 0.0
+  approach_heading_deg: float = 0.0
 
 
 class IntersectionDistanceProvider(abc.ABC):
@@ -60,20 +72,34 @@ class MapboxIntersectionDistanceProvider(IntersectionDistanceProvider):
     step = (maneuver_data or {}).get('step') or {}
     geometry = (maneuver_data or {}).get('geometry')
     last_m = mapbox_last_intersection_to_maneuver_m(step, geometry)
-    return LaneHintRouteInfo(last_intersection_to_maneuver_m=last_m, is_motorway=False)
+    pose = maneuver_pose_from_geometry(geometry)
+    step_idx = (maneuver_data or {}).get('step_idx')
+    mid = _maneuver_id(step_idx, pose, step)
+    return LaneHintRouteInfo(
+      last_intersection_to_maneuver_m=last_m,
+      is_motorway=False,
+      motorway_segment_length_m=None,
+      maneuver_id=mid,
+      has_maneuver_location=pose is not None,
+      maneuver_latitude=0.0 if pose is None else pose[0],
+      maneuver_longitude=0.0 if pose is None else pose[1],
+      approach_heading_deg=0.0 if pose is None else pose[2],
+    )
 
 
 class KakaoIntersectionDistanceProvider(IntersectionDistanceProvider):
-  """Kakao guide-based last intersection + motorway hints.
+  """Kakao motorway-segment hints; last intersection always unknown.
 
   Can detect:
-    - Named intersections in prior guide name/guidance (사거리, 교차로, …)
-    - Motorway/city-expressway when approach road names or guide types say so
+    - Motorway when a prior ENTRY (types 10-12/45-49 or entry guidance) starts a
+      continuous segment ending at the fork; segment length = entry→fork.
+    - Motorway for EXIT maneuvers (7-9/42-44) even without a found entry
+      (driver is on the expressway); segment length when a prior entry exists.
 
   Cannot detect:
-    - Traffic-signal state (Kakao has no per-intersection signal list)
-    - Unnamed minor junctions without 사거리/교차로-style labels
-    - Precise stop-line geometry (uses cumulative guide distances only)
+    - Last intersection distance (Kakao skips pass-through junctions)
+    - Traffic-signal state
+    - Road class on roads[] (Kakao does not provide it)
   """
 
   def route_info(self, maneuver_data) -> LaneHintRouteInfo:
@@ -81,7 +107,30 @@ class KakaoIntersectionDistanceProvider(IntersectionDistanceProvider):
     meta = step.get('_provider') if isinstance(step, dict) else None
     if not isinstance(meta, dict) or meta.get('name') != 'kakao':
       meta = (maneuver_data or {}).get('kakao') or {}
-    return kakao_route_info(step, meta)
+    geometry = (maneuver_data or {}).get('geometry')
+    info = kakao_route_info(step, meta)
+    pose = maneuver_pose_from_geometry(geometry)
+    if pose is None:
+      # Fall back to Kakao guide x/y when geometry is thin.
+      mg = (meta or {}).get('maneuver_guide') or {}
+      try:
+        lon = float(mg.get('x'))
+        lat = float(mg.get('y'))
+        pose = (lat, lon, 0.0)
+      except (TypeError, ValueError):
+        pose = None
+    step_idx = (maneuver_data or {}).get('step_idx')
+    mid = _maneuver_id(step_idx, pose, step)
+    return LaneHintRouteInfo(
+      last_intersection_to_maneuver_m=None,  # always unknown for Kakao
+      is_motorway=info.is_motorway,
+      motorway_segment_length_m=info.motorway_segment_length_m,
+      maneuver_id=mid,
+      has_maneuver_location=pose is not None,
+      maneuver_latitude=0.0 if pose is None else pose[0],
+      maneuver_longitude=0.0 if pose is None else pose[1],
+      approach_heading_deg=0.0 if pose is None else pose[2],
+    )
 
 
 class AutoIntersectionDistanceProvider(IntersectionDistanceProvider):
@@ -133,65 +182,111 @@ def mapbox_last_intersection_to_maneuver_m(step: dict, geometry_coords) -> float
   return float(max(0.0, step_len - last_from_start))
 
 
-def _is_intersection_guide(guide: dict) -> bool:
+def maneuver_pose_from_geometry(geometry_coords) -> tuple[float, float, float] | None:
+  """(latitude, longitude, approach_heading_deg) at step end, or None."""
+  if geometry_coords is None:
+    return None
+  path = np.asarray(geometry_coords, dtype=np.float64).reshape((-1, 2))
+  if len(path) < 1:
+    return None
+  lon1, lat1 = float(path[-1, 0]), float(path[-1, 1])
+  if len(path) < 2:
+    return lat1, lon1, 0.0
+  lon0, lat0 = float(path[-2, 0]), float(path[-2, 1])
+  heading = float(np.degrees(np.arctan2(
+    (lon1 - lon0) * math.cos(math.radians(lat0)),
+    lat1 - lat0,
+  )) % 360.0)
+  return lat1, lon1, heading
+
+
+def _maneuver_id(step_idx, pose: tuple[float, float, float] | None, step: dict) -> str:
+  mtype = ''
+  if isinstance(step, dict):
+    man = step.get('maneuver') if isinstance(step.get('maneuver'), dict) else {}
+    banners = step.get('bannerInstructions') or []
+    primary = banners[0].get('primary') if banners and isinstance(banners[0], dict) else {}
+    mtype = str((primary or {}).get('type') or man.get('type') or '')
+  idx = -1 if step_idx is None else int(step_idx)
+  if pose is None:
+    return f"{idx}:{mtype}"
+  lat, lon, _ = pose
+  return f"{idx}:{lon:.5f},{lat:.5f}:{mtype}"
+
+
+def _is_kakao_entry_guide(guide: dict) -> bool:
+  t = int(guide.get('type') or 0)
+  if t in _KAKAO_ENTRY_TYPES:
+    return True
   text = f"{guide.get('name') or ''} {guide.get('guidance') or ''}"
-  return bool(_INTERSECTION_RE.search(text))
-
-
-def _is_motorway_context(meta: dict, maneuver_guide: dict) -> bool:
-  mtype = int(maneuver_guide.get('type') or 0)
-  if mtype in _KAKAO_MOTORWAY_TYPES:
+  # Require expressway-ish wording so plain '입구' on surface doesn't start a segment.
+  if _MOTORWAY_RE.search(text) and _ENTRY_GUIDANCE_RE.search(text):
     return True
-  for name in meta.get('approach_road_names') or []:
-    if _MOTORWAY_RE.search(str(name)):
-      return True
-  text = f"{maneuver_guide.get('name') or ''} {maneuver_guide.get('guidance') or ''}"
-  if _MOTORWAY_RE.search(text):
+  if re.search(r'(고속도로|도시고속도로|고속화도로).{0,8}입구|입구.{0,8}(고속도로|도시고속도로)', text):
     return True
-  # Prior guides on this approach may already be on the expressway.
-  for g in meta.get('prior_guides') or []:
-    if int(g.get('type') or 0) in _KAKAO_MOTORWAY_TYPES:
-      return True
-    if _MOTORWAY_RE.search(f"{g.get('name') or ''} {g.get('guidance') or ''}"):
-      return True
   return False
 
 
-def kakao_route_info(step: dict, meta: dict) -> LaneHintRouteInfo:
-  """Meters from last named intersection guide to this step's maneuver, if any.
+def _is_kakao_exit_type(guide_type: int) -> bool:
+  return int(guide_type) in _KAKAO_EXIT_TYPES
 
-  prior_guides distances are Kakao's per-leg distances (from previous guide).
-  Cumulative sum from start of the section to each prior guide; the last
-  intersection's distance-to-maneuver is (sum of distances from that guide
-  through the current maneuver distance).
+
+def _is_kakao_entry_type(guide_type: int) -> bool:
+  return int(guide_type) in _KAKAO_ENTRY_TYPES
+
+
+def kakao_motorway_segment(step: dict, meta: dict) -> tuple[bool, float | None]:
+  """Return (is_motorway, segment_length_m_or_None).
+
+  Segment = continuous expressway from the most recent prior ENTRY to this
+  maneuver, broken by any EXIT in between. Entry types at the maneuver itself
+  are NOT motorway (surface approach). Exit types at the maneuver ARE motorway.
   """
   meta = meta or {}
   maneuver_guide = meta.get('maneuver_guide') or {}
   prior = meta.get('prior_guides') or []
-  is_motorway = _is_motorway_context(meta, maneuver_guide)
+  mtype = int(maneuver_guide.get('type') or 0)
+  step_dist = float(step.get('distance') or maneuver_guide.get('distance') or 0.0)
 
-  # Build cumulative distance from section start to each prior guide.
+  # Walk prior guides: track last entry cum-distance while still on MW.
   cum = 0.0
-  last_ix_cum = None
+  last_entry_cum: float | None = None
+  on_mw = False
   for g in prior:
     cum += float(g.get('distance') or 0.0)
-    if _is_intersection_guide(g):
-      last_ix_cum = cum
+    gt = int(g.get('type') or 0)
+    if _is_kakao_entry_guide(g):
+      last_entry_cum = cum
+      on_mw = True
+    elif _is_kakao_exit_type(gt):
+      on_mw = False
+      last_entry_cum = None
 
-  if last_ix_cum is None:
-    return LaneHintRouteInfo(last_intersection_to_maneuver_m=None, is_motorway=is_motorway)
-
-  # Distance along remaining approach: from last intersection to maneuver end.
-  # = (total to maneuver) - (cum to last intersection).
-  # total to maneuver ≈ cum_to_end_of_prior + current step distance.
-  # After processing prior guides, cum is distance to the start of this step
-  # (i.e. previous guide). Maneuver is at end of this step.
-  step_dist = float(step.get('distance') or maneuver_guide.get('distance') or 0.0)
   total_to_maneuver = cum + step_dist
-  last_m = total_to_maneuver - last_ix_cum
-  if last_m < 0.0:
-    last_m = 0.0
-  return LaneHintRouteInfo(last_intersection_to_maneuver_m=float(last_m), is_motorway=is_motorway)
+
+  if _is_kakao_exit_type(mtype):
+    if last_entry_cum is not None:
+      return True, float(max(0.0, total_to_maneuver - last_entry_cum))
+    return True, None  # on MW; length unknown → UI uses 1000 m
+
+  if _is_kakao_entry_type(mtype):
+    # Surface → expressway entry: not motorway (avoid 1000 m into right-turn-only).
+    return False, None
+
+  # Fork / merge / other: only motorway if still on a continuous entry segment.
+  if on_mw and last_entry_cum is not None:
+    return True, float(max(0.0, total_to_maneuver - last_entry_cum))
+  return False, None
+
+
+def kakao_route_info(step: dict, meta: dict) -> LaneHintRouteInfo:
+  """Kakao: never invent last-intersection; motorway from entry→fork segment only."""
+  is_mw, seg = kakao_motorway_segment(step, meta or {})
+  return LaneHintRouteInfo(
+    last_intersection_to_maneuver_m=None,
+    is_motorway=is_mw,
+    motorway_segment_length_m=seg,
+  )
 
 
 def apply_lane_hint_route_info(msg_builder, info: LaneHintRouteInfo) -> None:
@@ -204,3 +299,9 @@ def apply_lane_hint_route_info(msg_builder, info: LaneHintRouteInfo) -> None:
   else:
     ctx.hasLastIntersection = True
     ctx.lastIntersectionToManeuverM = float(info.last_intersection_to_maneuver_m)
+  ctx.maneuverId = str(info.maneuver_id or '')
+  ctx.hasManeuverLocation = bool(info.has_maneuver_location)
+  ctx.maneuverLatitude = float(info.maneuver_latitude)
+  ctx.maneuverLongitude = float(info.maneuver_longitude)
+  ctx.approachHeadingDeg = float(info.approach_heading_deg)
+  ctx.motorwaySegmentLengthM = float(info.motorway_segment_length_m or 0.0)

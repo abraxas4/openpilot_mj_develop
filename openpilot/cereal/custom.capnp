@@ -21,9 +21,21 @@ struct NavLaneHintContext @0xaedffd8f31e7b55d {
   # True only when the route provider is confident this approach is motorway-only.
   isMotorway @0 :Bool;
   # True when lastIntersectionToManeuverM is known (provider found an intersection).
+  # Kakao always leaves this false (pass-through intersections are not reported).
   hasLastIntersection @1 :Bool;
   # Meters from the last known intersection before the maneuver to the maneuver.
   lastIntersectionToManeuverM @2 :Float32;
+  # Unique id for the current lane-intent maneuver (resets blinker / auto-record).
+  maneuverId @3 :Text;
+  # Fork / ramp coordinates (WGS84). Manual match and auto-record use these, not the car.
+  hasManeuverLocation @4 :Bool;
+  maneuverLatitude @5 :Float64;
+  maneuverLongitude @6 :Float64;
+  # Approach heading into the fork (degrees clockwise from north).
+  approachHeadingDeg @7 :Float32;
+  # Continuous motorway/expressway length before the maneuver (0 = unknown).
+  # Arrow start on motorway is min(1000, this) when > 0.
+  motorwaySegmentLengthM @8 :Float32;
 }
 
 struct FrogPilotCarParams @0xf35cc4560bbf6ec2 {

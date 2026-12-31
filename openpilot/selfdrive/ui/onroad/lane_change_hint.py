@@ -4,15 +4,16 @@ LaneChangeHint returns (direction, stage) plus optional text / remaining distanc
 NavLaneAdvisor implements it from navInstruction + navLaneHintContext + Params.
 
 Start-position rules (fork/merge/ramp only; same for left and right):
-  - motorway (provider-confident): HINT_START_MOTORWAY_M before the maneuver
-  - surface with last-intersection distance: after that intersection, at most
-    HINT_START_MOTORWAY_M before the maneuver
-  - no intersection info: HINT_START_NO_DATA_M (manual match overrides)
-  - within HINT_START_MOTORWAY_M but last intersection not yet passed: text only
+  - motorway: arrow from min(1000, motorway_segment_length) (or 1000 if length unknown)
+  - surface with last-intersection (Mapbox): after that intersection, at most 1000 m
+  - surface with unknown intersections (Kakao / no data):
+      text only from 1000 m → arrow_start; arrow from arrow_start
+      arrow_start = manual distance if matched, else 300 m
+  - manual match is by FORK coordinates in navLaneHintContext (from 1000 m out)
 
 Display stages: none / small / large. Large is within HINT_LARGE_WITHIN_M.
 Blinker same direction hides the hint; after it turns off, stay on small until
-the maneuver is passed. Instruction change resets state.
+the maneuver is passed. Maneuver id change resets blinker state.
 
 A future AutoLaneChangeEnabled mode would consume the same LaneChangeHint to
 feed a virtual blinker into DesireHelper via a carState adapter plus a
@@ -91,13 +92,16 @@ def resolve_arrow_start_m(
   last_intersection_to_maneuver_m: float,
   manual_distance_m: float | None,
   manual_motorway: bool = False,
+  motorway_segment_length_m: float | None = None,
 ) -> float:
-  """Priority: manual > provider motorway / last-intersection > 300 m default."""
+  """Priority: manual > provider motorway segment / last-intersection > 300 m default."""
   if manual_motorway:
     return HINT_START_MOTORWAY_M
   if manual_distance_m is not None:
     return float(min(HINT_START_MOTORWAY_M, max(0.0, manual_distance_m)))
   if is_motorway:
+    if motorway_segment_length_m is not None and motorway_segment_length_m > 0.0:
+      return float(min(HINT_START_MOTORWAY_M, motorway_segment_length_m))
     return HINT_START_MOTORWAY_M
   if has_last_intersection:
     return float(min(HINT_START_MOTORWAY_M, max(0.0, last_intersection_to_maneuver_m)))
@@ -114,10 +118,10 @@ class NavLaneAdvisor(LaneChangeHint):
   def __init__(self, params=None, sm=None):
     self._params = params
     self._sm = sm
-    self._instr_key: tuple | None = None
+    self._maneuver_id: str | None = None
     self._blinker_seen = False
     self._post_blinker_small_only = False
-    self._auto_recorded_key: tuple | None = None
+    self._auto_recorded_ids: set[str] = set()
 
   def _get_params(self):
     if self._params is not None:
@@ -131,8 +135,8 @@ class NavLaneAdvisor(LaneChangeHint):
     from openpilot.selfdrive.ui.ui_state import ui_state
     return ui_state.sm
 
-  def _reset_passage_state(self, key: tuple):
-    self._instr_key = key
+  def _reset_passage_state(self, maneuver_id: str):
+    self._maneuver_id = maneuver_id
     self._blinker_seen = False
     self._post_blinker_small_only = False
 
@@ -152,7 +156,7 @@ class NavLaneAdvisor(LaneChangeHint):
     sm = self._get_sm()
     try:
       if not (sm.valid['navInstruction'] and sm.alive['navInstruction']):
-        self._instr_key = None
+        self._maneuver_id = None
         return LaneChangeHintState.inactive()
       instruction = sm['navInstruction']
     except (KeyError, TypeError):
@@ -169,16 +173,16 @@ class NavLaneAdvisor(LaneChangeHint):
     except (TypeError, ValueError):
       return LaneChangeHintState.inactive()
 
-    instr_key = (
-      str(getattr(instruction, 'maneuverType', '')),
-      str(getattr(instruction, 'maneuverModifier', '')),
+    ctx = self._read_hint_context(sm)
+    maneuver_id = ctx['maneuver_id'] or (
+      f"{getattr(instruction, 'maneuverType', '')}|{getattr(instruction, 'maneuverModifier', '')}"
     )
-    if instr_key != self._instr_key:
-      self._reset_passage_state(instr_key)
+    if maneuver_id != self._maneuver_id:
+      self._reset_passage_state(maneuver_id)
 
-    # Past the maneuver (with a short hold): clear and allow auto-record once.
+    # Past the maneuver (with a short hold): clear and allow auto-record once per id.
     if maneuver_dist < HINT_END_M:
-      self._maybe_auto_record(params, sm, direction, instr_key)
+      self._maybe_auto_record(params, sm, direction, maneuver_id, ctx)
       return LaneChangeHintState.inactive()
 
     try:
@@ -198,8 +202,7 @@ class NavLaneAdvisor(LaneChangeHint):
       if self._blinker_seen and not same_blinker:
         self._post_blinker_small_only = True
 
-    is_motorway, has_last, last_to_maneuver = self._read_hint_context(sm)
-    manual = self._match_manual(params, sm, direction)
+    manual = self._match_manual(params, direction, ctx)
     manual_dist = None
     manual_motorway = False
     target_lane = None
@@ -209,16 +212,30 @@ class NavLaneAdvisor(LaneChangeHint):
       target_lane = manual.get('targetLane')
 
     arrow_start = resolve_arrow_start_m(
-      is_motorway=is_motorway or manual_motorway,
-      has_last_intersection=has_last,
-      last_intersection_to_maneuver_m=last_to_maneuver,
+      is_motorway=ctx['is_motorway'] or manual_motorway,
+      has_last_intersection=ctx['has_last'],
+      last_intersection_to_maneuver_m=ctx['last_to_maneuver'],
       manual_distance_m=manual_dist,
       manual_motorway=manual_motorway,
+      motorway_segment_length_m=ctx['motorway_segment_length_m'],
     )
 
-    # Still approaching last intersection: text only inside the 1000 m envelope.
+    is_motorway = ctx['is_motorway'] or manual_motorway
+    has_last = ctx['has_last']
+    last_to_maneuver = ctx['last_to_maneuver']
+
+    # Mapbox-style: still approaching last intersection → text only inside 1000 m.
     signals_remain = has_last and maneuver_dist > last_to_maneuver + 1.0
     if signals_remain and maneuver_dist <= HINT_START_MOTORWAY_M:
+      return LaneChangeHintState(
+        direction=direction,
+        stage=HintStage.none,
+        text=prepare_lane_text(direction, target_lane),
+        distance_m=maneuver_dist,
+      )
+
+    # Surface / unknown intersections: text from 1000 m down to arrow_start.
+    if (not is_motorway) and (not has_last) and maneuver_dist <= HINT_START_MOTORWAY_M and maneuver_dist > arrow_start:
       return LaneChangeHintState(
         direction=direction,
         stage=HintStage.none,
@@ -246,70 +263,76 @@ class NavLaneAdvisor(LaneChangeHint):
       distance_m=maneuver_dist,
     )
 
-  def _read_hint_context(self, sm) -> tuple[bool, bool, float]:
+  def _read_hint_context(self, sm) -> dict:
+    empty = {
+      'is_motorway': False,
+      'has_last': False,
+      'last_to_maneuver': 0.0,
+      'maneuver_id': '',
+      'has_location': False,
+      'latitude': 0.0,
+      'longitude': 0.0,
+      'heading': 0.0,
+      'motorway_segment_length_m': None,
+    }
     try:
       valid = bool(sm.valid['navLaneHintContext'])
     except (KeyError, TypeError):
-      return False, False, 0.0
+      return empty
     if not valid:
-      return False, False, 0.0
+      return empty
     try:
       ctx = sm['navLaneHintContext']
     except (KeyError, TypeError):
-      return False, False, 0.0
+      return empty
     if ctx is None:
-      return False, False, 0.0
-    return (
-      bool(getattr(ctx, 'isMotorway', False)),
-      bool(getattr(ctx, 'hasLastIntersection', False)),
-      float(getattr(ctx, 'lastIntersectionToManeuverM', 0.0) or 0.0),
-    )
+      return empty
+    seg = float(getattr(ctx, 'motorwaySegmentLengthM', 0.0) or 0.0)
+    return {
+      'is_motorway': bool(getattr(ctx, 'isMotorway', False)),
+      'has_last': bool(getattr(ctx, 'hasLastIntersection', False)),
+      'last_to_maneuver': float(getattr(ctx, 'lastIntersectionToManeuverM', 0.0) or 0.0),
+      'maneuver_id': str(getattr(ctx, 'maneuverId', '') or ''),
+      'has_location': bool(getattr(ctx, 'hasManeuverLocation', False)),
+      'latitude': float(getattr(ctx, 'maneuverLatitude', 0.0) or 0.0),
+      'longitude': float(getattr(ctx, 'maneuverLongitude', 0.0) or 0.0),
+      'heading': float(getattr(ctx, 'approachHeadingDeg', 0.0) or 0.0),
+      'motorway_segment_length_m': seg if seg > 0.0 else None,
+    }
 
-  def _match_manual(self, params, sm, direction: int):
+  def _match_manual(self, params, direction: int, ctx: dict):
+    """Match manual entries by FORK coordinates (applicable from 1000 m out)."""
     from openpilot.selfdrive.navigation.lane_hint_manual import load_manual, match_manual
     entries = load_manual(params)
     if not entries:
       return None
-    lat, lon, bearing = self._ego_pose(sm)
-    if lat is None:
+    if not ctx.get('has_location'):
       return None
     return match_manual(
       entries,
-      latitude=lat,
-      longitude=lon,
-      bearing_deg=bearing,
+      latitude=ctx['latitude'],
+      longitude=ctx['longitude'],
+      bearing_deg=ctx['heading'],
       direction='right' if direction > 0 else 'left',
     )
 
-  def _ego_pose(self, sm) -> tuple[float | None, float | None, float]:
-    for key in ('gpsLocationExternal', 'gpsLocation'):
-      try:
-        if not sm.valid[key]:
-          continue
-        gps = sm[key]
-        if gps is None or not bool(getattr(gps, 'hasFix', True)):
-          continue
-        return float(gps.latitude), float(gps.longitude), float(getattr(gps, 'bearingDeg', 0.0) or 0.0)
-      except (KeyError, TypeError, AttributeError, ValueError):
-        continue
-    return None, None, 0.0
-
-  def _maybe_auto_record(self, params, sm, direction: int, instr_key: tuple):
-    """When passing a fork without intersection info, auto-record a stub entry."""
-    if self._auto_recorded_key == instr_key:
+  def _maybe_auto_record(self, params, sm, direction: int, maneuver_id: str, ctx: dict):
+    """When passing a fork without intersection/motorway info, auto-record once per id."""
+    if not maneuver_id or maneuver_id in self._auto_recorded_ids:
       return
-    is_motorway, has_last, _ = self._read_hint_context(sm)
-    if is_motorway or has_last:
+    if ctx.get('is_motorway') or ctx.get('has_last'):
       return
-    lat, lon, bearing = self._ego_pose(sm)
-    if lat is None:
+    if not ctx.get('has_location'):
       return
     from openpilot.selfdrive.navigation.lane_hint_manual import auto_record_passage
-    auto_record_passage(
+    recorded = auto_record_passage(
       params,
-      latitude=lat,
-      longitude=lon,
-      bearing_deg=bearing,
+      latitude=ctx['latitude'],
+      longitude=ctx['longitude'],
+      bearing_deg=ctx['heading'],
       direction='right' if direction > 0 else 'left',
     )
-    self._auto_recorded_key = instr_key
+    # Mark seen even if deduped against an existing entry, so we don't retry every frame.
+    self._auto_recorded_ids.add(maneuver_id)
+    if not recorded:
+      return

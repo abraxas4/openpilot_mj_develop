@@ -156,9 +156,11 @@ class RouteEngine:
     self.pm.send('navInstruction', msg)
 
     # Lane-hint context for UI (dispatches Kakao vs Mapbox by step._provider).
+    # Includes maneuver id, fork coords, and approach heading for manual/auto-record.
     info = self._lane_hint_provider.route_info({
       'step': step,
       'geometry': self.route_geometry[self.step_idx],
+      'step_idx': self.step_idx,
     })
     apply_lane_hint_route_info(hint_msg, info)
     self.pm.send('navLaneHintContext', hint_msg)
