@@ -189,11 +189,12 @@ class Controls:
       else:
         self.path_steer.reset()
         new_desired_curvature = action_curvature
-    lat_delay = self.sm["lateralDelay"].lateralDelay + LAT_SMOOTH_SECONDS
-    new_desired_curvature = self.nav_turn_assist.apply(
-      new_desired_curvature, CS, self.sm, self.curvature, self.VM, lp, lat_delay,
-      active=CC.latActive and not self.sm.valid['lateralManeuverPlan'])  # nav_assist
+    new_desired_curvature = self.nav_turn_assist.apply(  # nav_assist
+      new_desired_curvature, CS, self.sm, self.curvature, self.VM, lp,
+      self.sm["lateralDelay"].lateralDelay + LAT_SMOOTH_SECONDS,
+      active=CC.latActive and not self.sm.valid['lateralManeuverPlan'])
     self.desired_curvature, curvature_limited = clip_curvature(CS.vEgo, self.desired_curvature, new_desired_curvature, lp.roll)
+    lat_delay = self.sm["lateralDelay"].lateralDelay + LAT_SMOOTH_SECONDS
 
     actuators.curvature = self.desired_curvature
     steer, lateral_output, lac_log = self.LaC.update(CC.latActive, CS, self.VM, lp,
