@@ -504,12 +504,28 @@ class TestAdvisor:
     _publish_fix(nav, clock, lat=lat)
     _publish_nav(nav, clock, 260.0, mtype='turn', modifier='left', motorway=False)
     adv.evaluate(car, left_turn_model(), clock.t)
-    clock.advance(1.0)
-    _publish_fix(nav, clock, lat=lat)
-    _publish_nav(nav, clock, 240.0, mtype='turn', modifier='left', motorway=False)
-    proposal = adv.evaluate(car, left_turn_model(), clock.t)
+    proposal = None
+    for i in range(30):
+      clock.advance(0.1)
+      _publish_fix(nav, clock, lat=lat)
+      _publish_nav(nav, clock, 240.0 - i, mtype='turn', modifier='left', motorway=False)
+      proposal = adv.evaluate(car, left_turn_model(), clock.t)
     assert proposal.start_ok is False
     assert proposal.reason == 'turn_lane'
+
+  def test_one_noisy_route_offset_does_not_block_left_turn(self):
+    adv, nav, car, clock = _ready(distance=450.0, mtype='turn', modifier='left', motorway=False, v_ego=12.0)
+    clock.advance(1.1)
+    _publish_fix(nav, clock, lat=-1.6 / 111320.0)
+    _publish_nav(nav, clock, 260.0, mtype='turn', modifier='left', motorway=False)
+    noisy = adv.evaluate(car, left_turn_model(), clock.t)
+    # One offset sample is not enough to call the road two-way.
+    assert noisy.reason != 'turn_lane' or noisy.start_ok
+    clock.advance(1.0)
+    _publish_fix(nav, clock, lat=0.0)
+    _publish_nav(nav, clock, 240.0, mtype='turn', modifier='left', motorway=False)
+    proposal = adv.evaluate(car, left_turn_model(), clock.t)
+    assert proposal.start_ok
 
   def test_left_turn_blocks_uncertain_left_edge(self):
     model = left_turn_model()

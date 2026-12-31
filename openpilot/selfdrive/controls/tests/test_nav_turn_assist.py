@@ -10,7 +10,8 @@ import pytest
 from openpilot.common.realtime import DT_CTRL
 from openpilot.selfdrive.controls.lib.drive_helpers import scheduled_lat_accel_limit, scheduled_max_curvature
 from openpilot.selfdrive.controls.lib.nav_turn_assist import (
-  MAX_CYCLE_WORK_PEAK, PARAM_CACHE_FRAMES, AlongTrackEstimator, DriverIntent, NavTurnAssist, RouteCurvatureProfile, _RouteBuild,
+  FULL_READY_CYCLES, MAX_CYCLE_WORK_PEAK, PARAM_CACHE_FRAMES, WINDOW_AHEAD_M, WINDOW_READY_CYCLES,
+  AlongTrackEstimator, DriverIntent, NavTurnAssist, RouteCurvatureProfile, _RouteBuild,
   curvature_allowance, cycle_work, driver_intent_curvature, heading_taper_scale, low_speed_blend,
   low_speed_scale, speed_weight,
 )
@@ -574,13 +575,18 @@ def test_route_build_cycle_stays_under_1ms(kind, km):
   build.observe(route)
   peak = 0.0
   cycles = 0
-  while not build.profile.ready and cycles < 80000:
+  window_cycles = None
+  while not build.profile.complete and cycles < 80000:
     reset_cycle_work()
     started = time.perf_counter()
     build.step()
     peak = max(peak, time.perf_counter() - started)
     cycles += 1
-  assert build.profile.ready
+    if build.profile.ready and window_cycles is None:
+      window_cycles = cycles
+  assert build.profile.ready and build.profile.complete
+  assert window_cycles is not None and window_cycles <= WINDOW_READY_CYCLES
+  assert cycles <= FULL_READY_CYCLES
   assert float(build.profile.s[-1]) > km * 1000.0 * 0.98
   assert peak < 0.001
   assert cycles > 1
@@ -621,7 +627,7 @@ def _drive_moving_route(km, speed=12.0, seconds=8.0):
       built = True
       break
   assert built
-  assert pending_available
+  # A short first window can finish its coarse search in one cycle.
   assert all(flag is False for flag in pending_available)
   # Move along the first leg, then into the turn, with a new fix every second.
   s_true = 0.0
@@ -679,6 +685,114 @@ def _match_profile(profile, xy, bearing, speed=12.0):
     guard += 1
   assert not est.search_pending
   return est
+
+
+def test_window_ready_before_full_route():
+  coords = _straight_coords(50.0)
+  build = _RouteBuild()
+  build.observe(SimpleNamespace(coordinates=coords))
+  build.set_fix(coords[0].longitude, coords[0].latitude)
+  cycles = 0
+  from openpilot.selfdrive.controls.lib.nav_turn_assist import reset_cycle_work
+  while not build.profile.ready and cycles < WINDOW_READY_CYCLES:
+    reset_cycle_work()
+    build.step()
+    cycles += 1
+  assert build.profile.ready
+  assert cycles <= WINDOW_READY_CYCLES
+  assert float(build.profile.built_hi) <= WINDOW_AHEAD_M + 50.0
+  assert not build.profile.complete
+  while not build.profile.complete and cycles < FULL_READY_CYCLES:
+    reset_cycle_work()
+    build.step()
+    cycles += 1
+  assert build.profile.complete
+  assert cycles <= FULL_READY_CYCLES
+
+
+def test_reroute_reuses_unchanged_prefix():
+  coords = _straight_coords(20.0)
+  build = _RouteBuild()
+  build.observe(SimpleNamespace(coordinates=coords))
+  cycles = 0
+  from openpilot.selfdrive.controls.lib.nav_turn_assist import reset_cycle_work
+  while not build.profile.ready and cycles < WINDOW_READY_CYCLES:
+    reset_cycle_work()
+    build.step()
+    cycles += 1
+  assert build.profile.ready
+  # Same prefix, longer tail. The ready window must survive the reroute.
+  extended = coords + [SimpleNamespace(longitude=coords[-1].longitude + 0.001, latitude=0.0)]
+  build.observe(SimpleNamespace(coordinates=extended))
+  assert build.profile.ready
+  assert build.changed
+
+
+def test_return_leg_heading_beats_closer_outbound():
+  xs, ys = [], []
+  for x in np.arange(0.0, 400.0, 4.0):
+    xs.append(float(x))
+    ys.append(0.0)
+  for y in np.arange(2.0, 9.0, 2.0):
+    xs.append(400.0)
+    ys.append(float(y))
+  for x in np.arange(398.0, -1.0, -4.0):
+    xs.append(float(x))
+    ys.append(7.0)
+  profile = RouteCurvatureProfile.from_local_xy(xs, ys)
+  # Car is closer to the outbound leg, but heading west on the return leg.
+  car = (200.0, 2.6)
+  outbound_d = 2.6
+  return_d = 7.0 - 2.6
+  assert outbound_d < return_d
+  est = _match_profile(profile, car, 270.0, speed=3.0)
+  assert est.s_est > 450.0
+  # Without a usable heading, the same fix is ambiguous and must not enable assist.
+  blind = AlongTrackEstimator()
+  blind.correct(profile, car, None, 3.0, None, 1.0, 1.0, full_search=True)
+  guard = 0
+  while blind.search_pending and guard < 10000:
+    blind.continue_search(profile, 1.0)
+    guard += 1
+  blind.on_route = True
+  blind.available = (not blind._heading_ambiguous) and blind.on_route
+  assert blind._heading_ambiguous
+  assert blind.available is False
+
+
+def test_continuity_keeps_predicted_leg_when_other_leg_is_closer():
+  xs, ys = [], []
+  for x in np.arange(0.0, 400.0, 4.0):
+    xs.append(float(x))
+    ys.append(0.0)
+  for y in np.arange(2.0, 9.0, 2.0):
+    xs.append(400.0)
+    ys.append(float(y))
+  for x in np.arange(396.0, -1.0, -4.0):
+    xs.append(float(x))
+    ys.append(7.0)
+  profile = RouteCurvatureProfile.from_local_xy(xs, ys)
+  # Return-leg station near x=160. Outbound station near x=160 is the closer point.
+  return_s = float(profile.s[-1]) - 160.0
+  est = AlongTrackEstimator()
+  est._fresh_route = False
+  est._have_fix = True
+  est.s_est = return_s
+  est.correct(profile, (160.0, 2.4), 270.0, 8.0, 5.0, 2.0, 2.0, full_search=True)
+  guard = 0
+  while est.search_pending and guard < 10000:
+    est.continue_search(profile, 2.0)
+    guard += 1
+  assert est.s_est > 450.0
+  # Distance alone would choose the outbound leg.
+  nearest = AlongTrackEstimator()
+  nearest._fresh_route = True
+  nearest.correct(profile, (160.0, 2.4), 270.0, 0.0, 5.0, 2.0, 2.0, full_search=True)
+  guard = 0
+  while nearest.search_pending and guard < 10000:
+    nearest.continue_search(profile, 2.0)
+    guard += 1
+  assert nearest.s_est < 300.0
 
 
 def test_out_and_back_match_keeps_outbound_heading():

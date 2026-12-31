@@ -68,6 +68,9 @@ NAV_SERVICES = ['navInstruction', 'navLaneHintContext', 'navRoute', 'gpsLocation
 SAME_DIR_LANE_MIN = 2
 ROUTE_LEFT_MIN_M = 0.4
 ROUTE_LEFT_MAX_M = 3.5
+# GPS noise can move one fix across the band. Require the filtered offset to stay there.
+TWO_WAY_HOLD_S = 1.0
+TWO_WAY_FILTER = 0.3
 
 
 def adjacent_lane_evidence(m, direction) -> bool:
@@ -155,6 +158,12 @@ def oncoming_target_lead(model, sm, direction, v_ego, radar_sm=None) -> bool:
   Model leads use device-frame y (right positive) and absolute speed v.
   Radar leads use yRel (left positive) and vRel. Both are converted to the
   model lane frame before the lane-band check.
+
+  This check is limited on real messages. LeadDataV3.v is an absolute norm
+  speed, so a model lead is never slower than zero and cannot look oncoming.
+  radarState leadOne and leadTwo are tracks matched to the ego-path lead, so
+  they are rarely in the adjacent lane. liveTracks is not read here. Do not
+  treat this block as the only two-way-road safeguard.
   """
   if direction == 0:
     return False
@@ -447,6 +456,9 @@ class NavLaneChangeAdvisor(LaneChangeAdvisor):
     self._hint = None
     self._evidence_logged = set()
     self._oncoming_until = 0.0
+    self._signed_left = None
+    self._two_way_since = None
+    self._two_way_latched = ''
 
   def on_prompt(self, proposal: LaneChangeProposal, now: float) -> None:
     if proposal.maneuver_id:
@@ -656,7 +668,7 @@ class NavLaneChangeAdvisor(LaneChangeAdvisor):
       lanes = lane_guidance_count(pair[0])
       if lanes is not None and lanes < SAME_DIR_LANE_MIN:
         evidence = False
-      elif lanes is None and self._route_left_of_car(nav):
+      elif lanes is None and self._two_way_consistent(nav, mid, now):
         evidence = False
     if is_turn and direction != 0 and oncoming_target_lead(model_v2, sm, direction, v_ego, nav):
       self._oncoming_until = now + ONCOMING_HOLD_S
@@ -701,20 +713,45 @@ class NavLaneChangeAdvisor(LaneChangeAdvisor):
     return self._lateral
 
   def _route_left_of_car(self, nav) -> bool:
-    """True when the route line sits within one lane width to the car's left."""
-    source = getattr(self, '_fix_source', None)
-    if source is None or not self._route.ready:
-      return False
-    try:
-      fix = nav[source]
-      left = self._route.signed_left_m(float(fix.longitude), float(fix.latitude))
-    except (KeyError, TypeError, AttributeError, ValueError):
-      return False
+    """True when the filtered route offset sits within one lane width to the car's left."""
+    left = self._filtered_signed_left(nav)
     if left is None:
       return False
     # signed_left_m is positive when the car is left of the route, so the route
     # is to the car's left when this value is negative.
     return -ROUTE_LEFT_MAX_M <= left <= -ROUTE_LEFT_MIN_M
+
+  def _filtered_signed_left(self, nav) -> float | None:
+    source = getattr(self, '_fix_source', None)
+    if source is None or not self._route.ready:
+      return None
+    try:
+      fix = nav[source]
+      left = self._route.signed_left_m(float(fix.longitude), float(fix.latitude))
+    except (KeyError, TypeError, AttributeError, ValueError):
+      return None
+    if left is None:
+      return None
+    if self._signed_left is None:
+      self._signed_left = float(left)
+    else:
+      self._signed_left = (1.0 - TWO_WAY_FILTER) * self._signed_left + TWO_WAY_FILTER * float(left)
+    return self._signed_left
+
+  def _two_way_consistent(self, nav, mid: str, now: float) -> bool:
+    """Block a left or U-turn change only after the two-way offset stays consistent."""
+    if mid and mid == self._two_way_latched:
+      return True
+    if not self._route_left_of_car(nav):
+      self._two_way_since = None
+      return False
+    if self._two_way_since is None:
+      self._two_way_since = float(now)
+      return False
+    if float(now) - self._two_way_since < TWO_WAY_HOLD_S:
+      return False
+    self._two_way_latched = mid
+    return True
 
   def _log_evidence(self, model_v2, direction, dist, v_ego) -> None:
     try:
@@ -734,6 +771,7 @@ class NavLaneChangeAdvisor(LaneChangeAdvisor):
         gap_min=round(min(gaps), 2),
         d_m=None if dist is None else int(round(float(dist) / 10.0) * 10),
         v_kph=int(round(v_ego * 3.6)),
+        signed_left_m=None if self._signed_left is None else round(float(self._signed_left), 2),
       )
     except (AttributeError, IndexError, TypeError, ValueError):
       return
