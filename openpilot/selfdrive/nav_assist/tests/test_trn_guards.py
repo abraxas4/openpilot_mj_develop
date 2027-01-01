@@ -561,6 +561,104 @@ def test_split_32_45_curves_both_assisted():
   assert counts[0] >= 50 and counts[1] >= 50, f'assisted {counts}'
 
 
+def _three_right_route(angles=(20.0, 16.0, 19.0), gaps=(25.0, 14.0), radius=48.0):
+  xs = [float(v) for v in range(0, 41)]
+  ys = [0.0] * len(xs)
+  heading = 0.0
+  for index, angle in enumerate(angles):
+    x0, y0 = xs[-1], ys[-1]
+    steps = 40
+    for i in range(1, steps + 1):
+      ang = math.radians(angle) * i / steps
+      xs.append(x0 + radius * (math.sin(heading + ang) - math.sin(heading)))
+      ys.append(y0 - radius * (math.cos(heading) - math.cos(heading + ang)))
+    heading += math.radians(angle)
+    if index < len(gaps):
+      x1, y1 = xs[-1], ys[-1]
+      extra = 0 if index == 0 else 1
+      for i in range(1, int(gaps[index]) + extra):
+        xs.append(x1 + i * math.cos(heading))
+        ys.append(y1 - i * math.sin(heading))
+  x2, y2 = xs[-1], ys[-1]
+  for i in range(1, 21):
+    xs.append(x2 + i * math.cos(heading))
+    ys.append(y2 - i * math.sin(heading))
+  return RouteCurvatureProfile.from_local_xy(xs, ys)
+
+
+def _drive_three(model, torque_until=None, torque=0.0):
+  profile = _three_right_route()
+  assert len(profile.features) >= 3
+  segs = profile.features[:3]
+  assert all(seg[2] > 0 for seg in segs)
+  assist, _ = _assist_on_corner()
+  s = segs[0][0] - 40.0
+  counts = [0, 0, 0]
+  peaks = [_feature_peak(profile, seg) for seg in segs]
+  guide = segs[0][0] + 17.0
+  while s <= segs[2][1]:
+    speed = 34.0 if s < segs[0][1] else 28.0
+    _place(assist, profile, s)
+    assist._est.dr_since_fix = 0.0
+    idx = None
+    k_in = 0.001 if model == 'straight' else 0.0
+    for i, seg in enumerate(segs):
+      if seg[0] - 2.0 <= s <= seg[1]:
+        idx = i
+        if model != 'straight':
+          k_in = 0.8 * peaks[i]
+        break
+    tq = torque if torque_until is not None and s <= torque_until else 0.0
+    out = assist.update(k_in, _cs(speed, steeringTorque=tq),
+                        _MapSM(distance=guide - s, modifier='right'),
+                        k_in, _VM(), _lp(), 0.2, True)
+    if idx is not None and assist.debug.mode == 'assist':
+      counts[idx] += 1
+    s += (speed / 3.6) * DT_CTRL
+  return counts, segs
+
+
+def test_three_segment_right_turn_later_segments_assisted():
+  counts, segs = _drive_three('turn')
+  gap1 = segs[1][0] - segs[0][1]
+  gap2 = segs[2][0] - segs[1][1]
+  assert 23.0 <= gap1 <= 27.0 and 12.0 <= gap2 <= 16.0, f'gaps {gap1} {gap2}'
+  assert counts[1] >= 100 and counts[2] >= 100, f'assisted {counts}'
+
+
+def test_three_segment_left_torque_keeps_later_segments():
+  profile = _three_right_route()
+  first = profile.features[0]
+  counts, _segs = _drive_three('turn', torque_until=first[1], torque=243.0)
+  assert counts[1] >= 100 and counts[2] >= 100, f'assisted {counts}'
+
+
+def test_three_segment_straight_model_adds_nothing():
+  counts, _segs = _drive_three('straight')
+  assert counts == [0, 0, 0], f'assisted {counts}'
+
+
+def test_withdrawn_guide_adds_no_curvature():
+  profile = _arc_route(18.0, 50.0, lead=40.0, tail=24.0)
+  feature = profile.features[0]
+  assist, _ = _assist_on_corner()
+  speed = 32.0
+  v = speed / 3.6
+  s = feature[0] - 40.0
+  peak = 0.0
+  while s <= feature[1]:
+    _place(assist, profile, s)
+    # Guide is present early, then withdrawn before the curve window.
+    if s < feature[0] - 18.0:
+      sm = _MapSM(distance=(feature[0] + 5.0) - s, modifier='right')
+    else:
+      sm = _MapSM(distance=80.0, mtype='continue', modifier='straight')
+    out = assist.update(0.012, _cs(speed), sm, 0.012, _VM(), _lp(), 0.2, True)
+    peak = max(peak, abs(out - 0.012))
+    s += v * DT_CTRL
+  assert peak == 0.0, f'extra {peak}'
+
+
 def test_replay_trn_requires_log_dir(monkeypatch):
   import subprocess
   import sys

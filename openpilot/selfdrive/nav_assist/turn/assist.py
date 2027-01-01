@@ -104,6 +104,8 @@ COMMIT_TORQUE = 150.0
 COMMIT_HOLD_S = 0.2
 INTENT_MAX_KPH = 35.0
 NAV_INHERIT_GAP_M = 20.0
+NAV_POINT_KEEP_M = 60.0
+NAV_POINT_REACHED_M = 10.0
 
 _A_ALLOW_KPH = np.array([0.0, 20.0, 40.0, 60.0, 80.0])
 _A_ALLOW = np.array([4.0, 4.0, 3.5, 3.0, 2.5])
@@ -1226,6 +1228,8 @@ class NavTurnAssist:
     self._commit_dir = 0
     self._nav_inherited_key = None
     self._assisting = False
+    self._assist_key = None
+    self._nav_points = []
     self._frames = 0
     self._enabled = True
     self._dest = None
@@ -1265,6 +1269,8 @@ class NavTurnAssist:
       feature = None
       self._fade_span = EXIT_FADE_S
     self._assisting = feature is not None
+    if feature is not None:
+      self._assist_key = (round(feature[0], 1), round(feature[1], 1), feature[2])
     maneuver_dir = self._maneuver_direction(CS, sm)
     k_out = k_in
     k_nav = 0.0
@@ -1308,6 +1314,8 @@ class NavTurnAssist:
     self._cancelled.clear()
     self._ramp_latched.clear()
     self._nav_confirmed_key = None
+    self._nav_points = []
+    self._assist_key = None
     self._cancel_logged.clear()
     self._fade_span = RAMP_DOWN_S
 
@@ -1458,6 +1466,7 @@ class NavTurnAssist:
     except (TypeError, ValueError, AttributeError):
       return None
     key = (round(start, 1), round(end, 1), sign)
+    self._note_nav_point(sm, CS)
     self._nav_turn_confirmed(sm, CS, feature, key)
     la = self._lookahead(v_ego, key=key)
     if not (start - max(la, 5.0) - 5.0 <= self._est.s_est <= end + FEATURE_TAIL_M):
@@ -1497,8 +1506,10 @@ class NavTurnAssist:
         confirmed = True
     if not confirmed and not ramp_loop_allows(dpsi, sign, k_in):
       return False
-    if self._w > 0.0:
+    if self._w > 0.0 and self._assist_key == key:
       return True
+    if self._intent.active and self._intent.direction == -sign:
+      return False
     peak = feature_peak_kappa(self._route.profile, feature[0], feature[1])
     if sign * float(k_in) >= new_engagement_floor(v_ego, peak):
       return True
@@ -1508,20 +1519,37 @@ class NavTurnAssist:
       return True
     return float(v_ego) * 3.6 <= INTENT_MAX_KPH and self._commit_s >= COMMIT_HOLD_S and self._commit_dir == sign
 
-  def _nav_turn_confirmed(self, sm, CS, feature, key) -> bool:
-    if self._nav_confirmed_key == key:
-      return True
-    start, end, sign, _dpsi = feature
+  def _note_nav_point(self, sm, CS) -> None:
+    """Remember where a guided turn is, so a corner selected after the guide point still counts."""
+    s_est = self._est.s_est
+    self._nav_points = [p for p in self._nav_points if s_est <= p[0] + NAV_POINT_KEEP_M]
     try:
       instr = sm['navInstruction']
       direction = hint_direction(getattr(instr, 'maneuverType', ''), getattr(instr, 'maneuverModifier', ''))
     except (KeyError, TypeError, AttributeError):
-      return False
+      return
     dist = instruction_distance_m(CS, sm)
-    if direction != sign or dist is None or instruction_passed(dist):
-      return False
-    point = self._est.s_est + dist
-    if start - NAV_CONFIRM_BEFORE_M <= point <= end + NAV_CONFIRM_AFTER_M:
+    if dist is None or instruction_passed(dist):
+      return
+    point = s_est + dist
+    kept = []
+    for p, d in self._nav_points:
+      if d == direction and abs(p - point) < NAV_CONFIRM_BEFORE_M:
+        continue  # the same guide, refreshed below
+      if s_est >= p - NAV_POINT_REACHED_M:
+        kept.append((p, d))
+      elif not self._assisting:
+        # Withdrawn well before the car reached it: it must not confirm a corner.
+        self._nav_confirmed_key = None
+    self._nav_points = kept
+    if direction != 0:
+      self._nav_points.append((point, direction))
+
+  def _nav_turn_confirmed(self, sm, CS, feature, key) -> bool:
+    if self._nav_confirmed_key == key:
+      return True
+    start, end, sign, _dpsi = feature
+    if any(d == sign and start - NAV_CONFIRM_BEFORE_M <= p <= end + NAV_CONFIRM_AFTER_M for p, d in self._nav_points):
       self._nav_confirmed_key = key
       return True
     return False
@@ -1660,7 +1688,9 @@ class NavTurnAssist:
         return k_out
       return sign * max(sign * k_out, sign * k_drv)
     if sign != 0 and self._intent.direction == -sign:
-      if self._intent.opposite_cancel(sign, torque) and self._feature_key is not None:
+      if not self._assisting:
+        self._intent.opposite_cancel(0, torque)
+      elif self._intent.opposite_cancel(sign, torque) and self._feature_key is not None:
         self._cancelled.add(self._feature_key)
         if self._feature_key not in self._cancel_logged:
           self._cancel_logged.add(self._feature_key)
