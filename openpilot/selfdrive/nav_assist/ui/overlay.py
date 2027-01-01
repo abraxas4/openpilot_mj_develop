@@ -18,6 +18,9 @@ class NavOnroadOverlay(Widget):
     self._switches = self._child(NavControlSwitches())
     self._destination = self._child(NavDestinationButton())
 
+  def _render(self, rect) -> None:
+    """No-op: AugmentedRoadView calls render_hint and render_controls to keep draw order."""
+
   def _show_navigation(self) -> bool:
     return bool(ui_state.navigation_enabled and ui_state.nav_destination_set and get_alert(ui_state.sm) is None)
 

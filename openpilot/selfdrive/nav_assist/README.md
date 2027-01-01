@@ -42,3 +42,11 @@ Hangul keyboard files are separate and stay when this package is removed.
 ## Out of scope this round
 
 `nav_turn_assist` remains one module at `turn/assist.py`. The later split is deferred until after a drive.
+
+## Pre-install checks
+
+- `pytest openpilot/selfdrive/ui/tests/test_raylib_ui.py` (launch the real ui; use xvfb if there is no display)
+- `python3 -c "import openpilot.selfdrive.controls.controlsd"`
+- `python3 -c "import openpilot.selfdrive.modeld.modeld"`
+- `python3 -c "import openpilot.selfdrive.navigation.navd"`
+- `pytest openpilot/selfdrive/nav_assist/tests/test_ui_widgets.py`
