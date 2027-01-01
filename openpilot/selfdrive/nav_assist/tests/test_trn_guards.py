@@ -29,6 +29,15 @@ def _loop():
   return RouteCurvatureProfile.from_local_xy(radius * np.sin(ang), -radius * (1.0 - np.cos(ang)))
 
 
+def _corner_route():
+  xs = list(np.arange(0.0, 80.0, 2.0))
+  ys = [0.0] * len(xs)
+  for d in np.arange(2.0, 60.0, 2.0):
+    xs.append(80.0)
+    ys.append(-d)
+  return RouteCurvatureProfile.from_local_xy(xs, ys)
+
+
 def _left_corner_route():
   xs = list(np.arange(0.0, 80.0, 2.0))
   ys = [0.0] * len(xs)
@@ -315,6 +324,153 @@ def test_curve_crossing_guard_speed_stays_assisted():
       reached_end = assist.debug.mode == 'assist'
     s += (speed / 3.6) * DT_CTRL
   assert assisted_past_guard and reached_end
+
+
+def _peak_extra(assist, profile, speed, sm, frames, torque=0.0, k_in=0.002, angle=0.0):
+  peak = 0.0
+  out = k_in
+  for i in range(frames):
+    tq = torque(i) if callable(torque) else torque
+    out = assist.update(k_in, _cs(speed, steeringTorque=tq, steeringAngleDeg=angle), sm,
+                        k_in, _VM(), _lp(), 0.2, True)
+    peak = max(peak, abs(out - k_in))
+  return peak, out
+
+
+def test_wrong_nav_one_frame_torque_adds_nothing():
+  profile = _corner_route()
+  feature = profile.features[0]
+  for speed in (38.0, 28.0, 33.0):
+    assist, _ = _assist_on_corner()
+    _place(assist, profile, feature[0] - 4.0)
+    sm = _MapSM(distance=4.0, modifier='right')
+    _peak_extra(assist, profile, speed, sm, 20, torque=0.0, k_in=0.002)
+    peak, _out = _peak_extra(assist, profile, speed, sm, 1, torque=98.0, k_in=0.002)
+    peak2, _out = _peak_extra(assist, profile, speed, sm, 20, torque=0.0, k_in=0.002)
+    assert peak == 0.0 and peak2 == 0.0, f'speed {speed} peak {peak} {peak2}'
+    assert assist._w == 0.0
+
+
+def test_held_driver_torque_assists_below_35():
+  profile = _corner_route()
+  feature = profile.features[0]
+  for speed in (28.0, 33.0):
+    assist, _ = _assist_on_corner()
+    _place(assist, profile, 0.5 * (feature[0] + feature[1]))
+    sm = _MapSM(distance=2.0, modifier='right')
+    peak, out = _peak_extra(assist, profile, speed, sm, 40, torque=-200.0, k_in=0.002, angle=-20.0)
+    assert peak > 0.005 and out > 0.002, f'speed {speed} peak {peak} out {out}'
+
+
+def test_unwind_after_turn_adds_no_left_curvature():
+  profile = _corner_route()
+  feature = profile.features[0]
+  for speed in (36.0, 20.0):
+    assist, _ = _assist_on_corner()
+    _place(assist, profile, 0.5 * (feature[0] + feature[1]))
+    sm = _MapSM(distance=2.0, modifier='right')
+    for _ in range(30):
+      assist.update(0.01, _cs(speed), sm, 0.01, _VM(), _lp(), 0.2, True)
+    _place(assist, profile, feature[1] + 12.0)
+    left = 0.0
+    for _ in range(40):
+      out = assist.update(0.0, _cs(speed, steeringTorque=-247.0, steeringAngleDeg=15.0),
+                          _MapSM(distance=8.0, modifier='left'), 0.0, _VM(), _lp(), 0.2, True)
+      left = min(left, out)
+    assert left >= -1e-4, f'speed {speed} left {left}'
+
+
+def test_driver_abort_mid_turn_follows_hand():
+  profile = _corner_route()
+  feature = profile.features[0]
+  assist, _ = _assist_on_corner()
+  _place(assist, profile, 0.5 * (feature[0] + feature[1]))
+  sm = _MapSM(distance=2.0, modifier='right')
+  held = 0.0
+  for _ in range(30):
+    held = assist.update(0.01, _cs(36.0), sm, 0.01, _VM(), _lp(), 0.2, True)
+  assert held > 0.01
+  out = held
+  for _ in range(20):
+    out = assist.update(0.01, _cs(36.0, steeringTorque=220.0, steeringAngleDeg=25.0),
+                        sm, 0.01, _VM(), _lp(), 0.2, True)
+  assert out < 0.0, f'abort out {out}'
+
+
+def _split_left_route(gap=14.0, angle=59.0, radius=16.0):
+  xs = [0.0]
+  ys = [0.0]
+  x = 0.0
+  while x + 1.0 < 24.0:
+    x += 1.0
+    xs.append(x)
+    ys.append(0.0)
+  xs = [float(v) for v in range(0, 25)]
+  ys = [0.0] * len(xs)
+  x0, y0, heading = xs[-1], ys[-1], 0.0
+  for i in range(1, 40):
+    ang = math.radians(angle) * i / 39.0
+    xs.append(x0 + radius * math.sin(ang))
+    ys.append(y0 + radius * (1.0 - math.cos(ang)))
+  heading = math.radians(angle)
+  x1, y1 = xs[-1], ys[-1]
+  for i in range(1, int(gap) + 8):
+    xs.append(x1 + i * math.cos(heading))
+    ys.append(y1 + i * math.sin(heading))
+  x2, y2 = xs[-1], ys[-1]
+  for i in range(1, 40):
+    ang = math.radians(angle) * i / 39.0
+    xs.append(x2 + radius * (math.sin(heading + ang) - math.sin(heading)))
+    ys.append(y2 + radius * (math.cos(heading) - math.cos(heading + ang)))
+  heading2 = heading + math.radians(angle)
+  x3, y3 = xs[-1], ys[-1]
+  for i in range(1, 21):
+    xs.append(x3 + i * math.cos(heading2))
+    ys.append(y3 + i * math.sin(heading2))
+  return RouteCurvatureProfile.from_local_xy(xs, ys)
+
+
+def _drive_split(k_in):
+  profile = _split_left_route()
+  assert len(profile.features) >= 2
+  first, second = profile.features[0], profile.features[1]
+  assert first[2] < 0 and second[2] < 0
+  assert abs(math.degrees(first[3])) < 60.0 and abs(math.degrees(second[3])) < 60.0
+  assert 10.0 <= second[0] - first[1] <= 20.0
+  assist, _ = _assist_on_corner()
+  speed = 30.0
+  v = speed / 3.6
+  s = first[0] - 8.0
+  assisted = 0
+  peak = 0.0
+  while s <= second[1]:
+    _place(assist, profile, s)
+    # The second curve is not confirmed again; it only inherits the first nav turn.
+    sm = _MapSM(distance=first[0] - s, modifier='left')
+    if s < first[0]:
+      model = 0.0
+    elif s < first[1] + 1.0:
+      model = -0.02
+    else:
+      model = k_in
+    out = assist.update(model, _cs(speed), sm, model, _VM(), _lp(), 0.2, True)
+    if s >= second[0]:
+      peak = max(peak, abs(out - model))
+      if abs(out - model) > 1e-3:
+        assisted += 1
+    s += v * DT_CTRL
+  return assisted, peak, first, second
+
+
+def test_split_left_turn_second_curve_stays_assisted():
+  assisted, peak, _first, _second = _drive_split(-0.02)
+  assert assisted >= 200, f'assisted frames {assisted} peak {peak}'
+  assert peak > 0.005
+
+
+def test_split_left_turn_straight_model_adds_nothing():
+  assisted, peak, _first, _second = _drive_split(0.0)
+  assert assisted == 0 and peak == 0.0, f'assisted {assisted} peak {peak}'
 
 
 def test_replay_trn_requires_log_dir(monkeypatch):

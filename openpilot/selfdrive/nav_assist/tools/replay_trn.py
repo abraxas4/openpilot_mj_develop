@@ -95,6 +95,19 @@ def _load_windows(args) -> list[dict]:
   return windows
 
 
+def _segment_number(path: Path) -> int:
+  for part in reversed(path.parts):
+    if part.isdigit():
+      return int(part)
+    tail = part.rsplit('--', 1)[-1]
+    if tail.isdigit():
+      return int(tail)
+    stem = part.split('.', 1)[0]
+    if stem.isdigit():
+      return int(stem)
+  return -1
+
+
 def _rlogs(root: Path, route: str) -> list[Path]:
   hits = []
   for path in root.rglob('*'):
@@ -104,7 +117,11 @@ def _rlogs(root: Path, route: str) -> list[Path]:
       continue
     if path.name.startswith('rlog') or path.suffix in {'.bz2', '.zst', '.rlog'}:
       hits.append(path)
-  return sorted(hits)
+  def sort_key(path: Path):
+    segment = _segment_number(path)
+    route_name = path.parent.parent.name if path.parent.name.isdigit() else path.parent.name
+    return (route_name, segment, path.name)
+  return sorted(hits, key=sort_key)
 
 
 def _feature_dpsi(assist) -> float:

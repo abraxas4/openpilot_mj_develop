@@ -100,6 +100,10 @@ FEATURE_HANDOVER_M = 10.0
 EXIT_K_IN = 0.005
 EXIT_FADE_S = 0.15
 MODEL_TURNED_K = 0.03
+COMMIT_TORQUE = 150.0
+COMMIT_HOLD_S = 0.2
+INTENT_MAX_KPH = 35.0
+NAV_INHERIT_GAP_M = 20.0
 
 _A_ALLOW_KPH = np.array([0.0, 20.0, 40.0, 60.0, 80.0])
 _A_ALLOW = np.array([4.0, 4.0, 3.5, 3.0, 2.5])
@@ -1231,6 +1235,10 @@ class NavTurnAssist:
     self._ramp_latched = set()
     self._nav_confirmed_key = None
     self._model_turned_key = None
+    self._commit_s = 0.0
+    self._commit_dir = 0
+    self._nav_inherited_key = None
+    self._assisting = False
     self._frames = 0
     self._enabled = True
     self._dest = None
@@ -1259,12 +1267,17 @@ class NavTurnAssist:
     self._observe_route(sm)
     # Do not start the first GPS search in the same cycle the profile becomes ready.
     self._track(CS, sm, curvature, allow_search=ready_before and self._route.profile.ready)
+    tq = float(CS.steeringTorque)
+    d = 0 if abs(tq) < COMMIT_TORQUE else (-1 if tq > 0 else 1)
+    self._commit_s = self._commit_s + DT_CTRL if d != 0 and d == self._commit_dir else 0.0
+    self._commit_dir = d
     if not self._can_assist(CS, sm, active):
       return self._release(k_in, 'pass')
     feature = self._active_feature(CS, sm, k_in)
     if feature is not None and self._exit_ready(feature, k_in, CS):
       feature = None
       self._fade_span = EXIT_FADE_S
+    self._assisting = feature is not None
     maneuver_dir = self._maneuver_direction(CS, sm)
     k_out = k_in
     k_nav = 0.0
@@ -1485,6 +1498,16 @@ class NavTurnAssist:
       return True
     _start, _end, sign, dpsi = feature
     confirmed = self._nav_turn_confirmed(sm, CS, feature, key)
+    if not confirmed:
+      pk = self._nav_confirmed_key
+      peak = feature_peak_kappa(self._route.profile, feature[0], feature[1])
+      if pk is not None and pk != key and pk != self._nav_inherited_key \
+         and pk not in self._cancelled and pk[2] == sign \
+         and 0.0 <= feature[0] - pk[1] <= NAV_INHERIT_GAP_M \
+         and sign * float(k_in) >= new_engagement_floor(v_ego, peak):
+        self._nav_confirmed_key = key
+        self._nav_inherited_key = key
+        confirmed = True
     if not confirmed and not ramp_loop_allows(dpsi, sign, k_in):
       return False
     if self._w > 0.0:
@@ -1492,7 +1515,11 @@ class NavTurnAssist:
     peak = feature_peak_kappa(self._route.profile, feature[0], feature[1])
     if sign * float(k_in) >= new_engagement_floor(v_ego, peak):
       return True
-    return driver_commits_turn(CS, sign)
+    left = bool(getattr(CS, 'leftBlinker', False))
+    right = bool(getattr(CS, 'rightBlinker', False))
+    if (sign < 0 and left and not right) or (sign > 0 and right and not left):
+      return True
+    return float(v_ego) * 3.6 <= INTENT_MAX_KPH and self._commit_s >= COMMIT_HOLD_S and self._commit_dir == sign
 
   def _nav_turn_confirmed(self, sm, CS, feature, key) -> bool:
     if self._nav_confirmed_key == key:
@@ -1643,6 +1670,8 @@ class NavTurnAssist:
       v_ego, lat_delay, torque, self._intent.direction, curvature,
     )
     if sign != 0 and self._intent.direction == sign:
+      if float(v_ego) * 3.6 > INTENT_MAX_KPH and not self._assisting:
+        return k_out
       return sign * max(sign * k_out, sign * k_drv)
     if sign != 0 and self._intent.direction == -sign:
       if self._intent.opposite_cancel(sign, torque) and self._feature_key is not None:
@@ -1650,7 +1679,7 @@ class NavTurnAssist:
         if self._feature_key not in self._cancel_logged:
           self._cancel_logged.add(self._feature_key)
           self._log('cancel', 'opposite', 0.0, CS)
-      return k_drv
+      return sign * min(sign * k_out, sign * k_drv)
     if sign == 0:
       return self._intent.direction * max(self._intent.direction * k_in, self._intent.direction * k_drv)
     return k_out
