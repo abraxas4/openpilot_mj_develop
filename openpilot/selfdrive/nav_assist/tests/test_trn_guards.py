@@ -162,8 +162,8 @@ def test_exit_releases_within_0_2s_when_model_is_straight():
   for _ in range(60):
     held = assist.update(0.0, cs, _MapSM(distance=4.0), 0.0, _VM(), _lp(), 0.2, True)
   assert held > 0.02
-  from openpilot.selfdrive.nav_assist.turn.assist import lookahead_m
-  la = lookahead_m(14.0 / 3.6, 0.2)
+  from openpilot.selfdrive.nav_assist.turn.assist import entry_lookahead_m
+  la = entry_lookahead_m(14.0 / 3.6, 0.2, False)
   _place(assist, profile, feature[1] - la + 0.05)
   released_at = None
   for step in range(int(0.25 / DT_CTRL)):
@@ -172,6 +172,29 @@ def test_exit_releases_within_0_2s_when_model_is_straight():
       released_at = (step + 1) * DT_CTRL
       break
   assert released_at is not None and released_at <= 0.2
+
+
+def test_entry_lookahead_lead_only_when_slow_or_nav_confirmed():
+  from openpilot.selfdrive.nav_assist.turn.assist import entry_lookahead_m, lookahead_m
+  slow = 14.0 / 3.6
+  fast = 40.0 / 3.6
+  assert entry_lookahead_m(slow, 0.2, False) == lookahead_m(slow, 0.2, 0.65, 18.0)
+  assert entry_lookahead_m(fast, 0.2, True) == lookahead_m(fast, 0.2, 0.65, 18.0)
+  assert entry_lookahead_m(fast, 0.2, False) == lookahead_m(fast, 0.2)
+  assert entry_lookahead_m(fast, 0.2, True) <= 18.0
+
+
+def test_replay_trn_requires_log_dir(monkeypatch):
+  import subprocess
+  import sys
+  monkeypatch.delenv('NAV_REPLAY_DIR', raising=False)
+  proc = subprocess.run(
+    [sys.executable, 'openpilot/selfdrive/nav_assist/tools/replay_trn.py', '--window', 'sample,seg,1,2'],
+    cwd=str(__import__('pathlib').Path(__file__).resolve().parents[4]),
+    capture_output=True, text=True,
+  )
+  assert proc.returncode == 2
+  assert 'NAV_REPLAY_DIR' in proc.stderr
 
 
 def test_uturn_arrow_points_left():

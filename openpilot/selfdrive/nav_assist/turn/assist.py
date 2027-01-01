@@ -136,8 +136,15 @@ def low_speed_scale(v_ego: float) -> float:
   return LOW_SPEED_SCALE + t * (1.0 - LOW_SPEED_SCALE)
 
 
-def lookahead_m(v_ego: float, lat_delay: float) -> float:
-  return float(np.clip(float(v_ego) * (float(lat_delay) + 0.3), 2.0, 15.0))
+def lookahead_m(v_ego: float, lat_delay: float, lead_s: float = 0.3, cap_m: float = 15.0) -> float:
+  return float(np.clip(float(v_ego) * (float(lat_delay) + float(lead_s)), 2.0, float(cap_m)))
+
+
+def entry_lookahead_m(v_ego: float, lat_delay: float, nav_confirmed: bool) -> float:
+  """Longer lead at or below 25 km/h, or once the same-direction nav turn is confirmed."""
+  if float(v_ego) * 3.6 <= GUARD_KPH or nav_confirmed:
+    return lookahead_m(v_ego, lat_delay, 0.65, 18.0)
+  return lookahead_m(v_ego, lat_delay)
 
 
 def above_guard_speed(v_ego: float) -> bool:
@@ -1374,7 +1381,7 @@ class NavTurnAssist:
     if feature is None:
       return None
     start, end, _sign, _dpsi = feature
-    la = lookahead_m(v_ego, self._lat_delay)
+    la = self._lookahead(v_ego, key=(round(start, 1), round(end, 1), _sign))
     if start - max(la, 5.0) - 5.0 <= self._est.s_est <= end + FEATURE_TAIL_M:
       return feature
     return None
@@ -1444,11 +1451,13 @@ class NavTurnAssist:
       v_ego = float(CS.vEgo)
     except (TypeError, ValueError, AttributeError):
       return None
-    la = lookahead_m(v_ego, self._lat_delay)
+    key = (round(start, 1), round(end, 1), sign)
+    if above_guard_speed(v_ego):
+      self._nav_turn_confirmed(sm, CS, feature, key)
+    la = self._lookahead(v_ego, key=key)
     if not (start - max(la, 5.0) - 5.0 <= self._est.s_est <= end + FEATURE_TAIL_M):
       self._leave_feature()
       return None
-    key = (round(start, 1), round(end, 1), sign)
     if key in self._cancelled:
       return None
     if self._direction_conflict(sm, CS, sign):
@@ -1460,6 +1469,11 @@ class NavTurnAssist:
     if not self._speed_guard_allows(sm, CS, feature, key, k_in, v_ego):
       return None
     return feature
+
+  def _lookahead(self, v_ego: float, lat_delay: float | None = None, key=None) -> float:
+    delay = self._lat_delay if lat_delay is None else float(lat_delay)
+    confirmed = self._nav_confirmed_key is not None and (key is None or self._nav_confirmed_key == key)
+    return entry_lookahead_m(v_ego, delay, confirmed)
 
   def _speed_guard_allows(self, sm, CS, feature, key, k_in: float, v_ego: float) -> bool:
     if not above_guard_speed(v_ego):
@@ -1579,7 +1593,7 @@ class NavTurnAssist:
 
   def _nav_target(self, sign, CS, lat_delay) -> float:
     v_ego = float(CS.vEgo)
-    la = lookahead_m(v_ego, lat_delay)
+    la = self._lookahead(v_ego, lat_delay, key=self._nav_confirmed_key)
     profile = self._route.profile
     k_ff = profile.kappa_at(self._est.s_est + la)
     if self._psi_entry is None:
@@ -1642,7 +1656,7 @@ class NavTurnAssist:
       v_ego = float(CS.vEgo)
     except (TypeError, ValueError, AttributeError):
       return False
-    la = lookahead_m(v_ego, self._lat_delay)
+    la = self._lookahead(v_ego, key=(round(feature[0], 1), round(end, 1), sign))
     return self._est.s_est + la >= end and sign * float(k_in) <= EXIT_K_IN
 
   def _fade_out(self, k_in: float) -> float:

@@ -262,8 +262,8 @@ def test_closed_loop_right_corner():
   turned = (bearing - heading0) % 360.0
   # Right turn increases clockwise bearing from 90 toward 180.
   assert 80.0 <= turned <= 100.0
-  # The exit tail is now 2 m, so the finished path sits a little wider than the old 10 m hold.
-  assert max_dev <= 4.5
+  # The shorter exit tail and the longer low-speed lookahead move the path off the old arc.
+  assert max_dev <= 5.5
   assert opposite is False
 
 
