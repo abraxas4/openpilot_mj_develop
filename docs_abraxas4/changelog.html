@@ -89,7 +89,7 @@
 
 <h1>openpilot_mj_develop</h1>
 <p class="subtitle">
-  Branch <code>cursor/nav-lateral-assist-1f2a</code> &middot;
+  Branch <code>main</code> (최종 <code>42be2a5</code>) &middot;
   Fork <code>abraxas4/openpilot_mj_develop</code> &middot;
   Hyundai Azera HEV 6th Gen &middot; comma 3x
 </p>
@@ -236,6 +236,11 @@
         <li>controlsd에서 <code>clip_curvature</code> 전에 적용</li>
         <li>경로의 굽힘만 따름. 같은 방향 운전자 조향을 반대로 밀지 않음</li>
         <li>저속에서는 차량 곡률 허용치를 그대로 씀</li>
+        <li>최종 <code>ccbb62832</code> (main <code>42be2a5</code>): 지도 목표 곡률(curvature)을 카메라가 보는 회전 안으로 제한 (<code>_limit_nav</code>)</li>
+        <li>15 km/h 이상에서 카메라가 이미 회전을 보이면(0.008 이상) 지도는 카메라보다 더 꺾지 않음</li>
+        <li>18 km/h 이상에서 카메라가 조금이라도 반대쪽이면 지도 보조 0</li>
+        <li>카메라가 못 보는 코너는 방향(heading)이 늦은 만큼 지도가 앞장설 수 있음. 나뉜 코너는 하나의 회전으로 이어서 셈</li>
+        <li>이후 패치 <code>64039dca8</code>, <code>1514ad5b8</code>는 시뮬 기본 코스에서 불합격 → 되돌림. 회전 보조 코드는 <code>ccbb62832</code>와 같음</li>
       </ul>
     </div>
     <div class="files">
@@ -253,6 +258,22 @@
         <li>패키지 안 import 층 고정</li>
         <li>경로 생성 시간 테스트는 기본 실행에서 제외</li>
       </ul>
+    </div>
+  </div>
+
+  <div class="feature">
+    <h3><span class="tag tag-ui">ui</span> 항상 광각 카메라 <code>8c1c161</code></h3>
+    <div class="detail">
+      <ul>
+        <li>키: <code>AlwaysWideRoadCam</code>. 기본 켜짐</li>
+        <li>주행 화면 카메라를 항상 광각(wide road camera)으로 고정</li>
+        <li>화면 표시만 바뀜. 모델·조향(steering)은 그대로</li>
+        <li>설정 → 개발자 화면의 "항상 광각 카메라" 토글로 끔</li>
+      </ul>
+    </div>
+    <div class="files">
+      <span class="file">openpilot/selfdrive/nav_assist/ui/road_stream.py</span>
+      <span class="file">openpilot/selfdrive/ui/onroad/augmented_road_view.py</span>
     </div>
   </div>
 </div>
@@ -502,7 +523,7 @@
   │  origin  → https://github.com/abraxas4/openpilot_mj_develop.git  (push 대상)
   └  upstream → https://github.com/commaai/openpilot.git              (upstream 동기화 전용)
 
-  ※ commaai/openpilot 을 fork → 이 문서 브랜치 <span class="hlg">cursor/nav-lateral-assist-1f2a</span>
+  ※ commaai/openpilot 을 fork → 이 문서 브랜치 <span class="hlg">main</span>
 
 
 <span class="hl">Level 1 — Submodules (.gitmodules)</span>
@@ -618,7 +639,7 @@
 </div>
 
 <footer>
-  openpilot_mj_develop &middot; branch <code>cursor/nav-lateral-assist-1f2a</code> &middot; abraxas4
+  openpilot_mj_develop &middot; branch <code>main</code> &middot; abraxas4
 </footer>
 
 </div>
