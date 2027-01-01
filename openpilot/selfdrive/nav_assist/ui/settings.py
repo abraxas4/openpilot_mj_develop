@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from openpilot.selfdrive.nav_assist.ui.nav_destination import nav_destination_item
+from openpilot.selfdrive.nav_assist.ui.road_stream import always_wide_road_cam_enabled
 from openpilot.system.ui.lib.multilang import tr, tr_noop
 from openpilot.system.ui.widgets.list_view import toggle_item
 
@@ -22,6 +23,9 @@ DESCRIPTIONS = {
   'nav_destination': tr_noop(
     "Open the destination menu: Korean address search, latitude/longitude, favorites, and save/clear. " +
     "Same menu as the onroad NAV icon. Needs KakaoRestApiKey (preferred) or MapboxToken for address search."
+  ),
+  'always_wide_road_cam': tr_noop(
+    "Display only. The onroad screen stays on the wide road camera. Far cars look smaller. Default on."
   ),
 }
 
@@ -58,11 +62,18 @@ class NavSettingsSection:
       lambda: tr("Destination"),
       description=lambda: tr(DESCRIPTIONS["nav_destination"]),
     )
+    self._always_wide_road_cam_toggle = toggle_item(
+      lambda: tr("항상 광각 카메라"),
+      description=lambda: tr(DESCRIPTIONS["always_wide_road_cam"]),
+      initial_state=always_wide_road_cam_enabled(self._params),
+      callback=self._on_always_wide_road_cam,
+    )
     self.items = (
       self._navigation_toggle,
       self._nav_lateral_assist_toggle,
       self._nav_turn_assist_toggle,
       self._nav_destination,
+      self._always_wide_road_cam_toggle,
     )
 
   def update(self, is_release: bool) -> None:
@@ -73,6 +84,8 @@ class NavSettingsSection:
     self._navigation_toggle.action_item.set_state(self._params.get_bool("NavigationEnabled"))
     self._nav_lateral_assist_toggle.action_item.set_state(self._params.get_bool("NavLateralAssistEnabled"))
     self._nav_turn_assist_toggle.action_item.set_state(_nav_turn_assist_enabled(self._params))
+    self._always_wide_road_cam_toggle.set_visible(True)
+    self._always_wide_road_cam_toggle.action_item.set_state(always_wide_road_cam_enabled(self._params))
 
   def _on_navigation_enabled(self, state: bool):
     self._params.put_bool("NavigationEnabled", state, block=True)
@@ -82,3 +95,6 @@ class NavSettingsSection:
 
   def _on_nav_turn_assist_enabled(self, state: bool):
     self._params.put_bool("NavTurnAssistEnabled", state, block=True)
+
+  def _on_always_wide_road_cam(self, state: bool):
+    self._params.put_bool("AlwaysWideRoadCam", state, block=True)

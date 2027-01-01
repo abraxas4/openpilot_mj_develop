@@ -11,6 +11,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"AlwaysOnDM", {PERSISTENT, BOOL}},
     {"AlwaysOnDMLock", {PERSISTENT, BOOL}},
     {"AlwaysOnLateral", {PERSISTENT, BOOL, "0"}},
+    {"AlwaysWideRoadCam", {PERSISTENT, BOOL, "1"}},  // display-only wide road camera; default ON
     {"ApiCache_Device", {PERSISTENT, STRING}},
     {"ApiCache_FirehoseStats", {PERSISTENT, JSON}},
     {"AssistNowToken", {PERSISTENT, STRING}},

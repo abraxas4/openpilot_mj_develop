@@ -18,14 +18,14 @@ Every production hook line outside this package contains the text `nav_assist`, 
 | `cereal/custom.capnp` | `NavLaneHintContext` in the custom slot |
 | `cereal/log.capnp` | `navLaneHintContext` event field |
 | `cereal/services.py` | `navLaneHintContext` service |
-| `common/params_keys.h` | navigation and assist keys |
+| `common/params_keys.h` | navigation and assist keys, including `AlwaysWideRoadCam` |
 | `controls/lib/desire_helper.py` | optional `request`; abort; nudgeless torque |
 | `modeld/modeld.py` | `modeld_hook.make_lane_change_controller` |
 | `controls/controlsd.py` | `controlsd_hook.NavTurnAssistHook` before `clip_curvature` |
 | `navigation/navd.py` | `navd_hook.NavdExtension`; official Mapbox block stays |
 | `navigation/mapsd.py` | `mapsd_hook.open_map_tiles` |
 | `ui/ui_state.py` | `navLaneHintContext` topic |
-| `ui/onroad/augmented_road_view.py` | `ui_hook.NavOnroadOverlay` |
+| `ui/onroad/augmented_road_view.py` | `ui_hook.NavOnroadOverlay`; `ui_hook.road_stream_override` |
 | `ui/layouts/settings/developer.py` | `ui_hook.NavSettingsSection` |
 | `system/manager/manager.py` | `manager_hook.migrate_params` |
 
