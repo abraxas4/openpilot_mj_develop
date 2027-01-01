@@ -1,0 +1,137 @@
+"""TRN mis-intervention guards. Local-meter geometry only."""
+from __future__ import annotations
+
+import math
+from types import SimpleNamespace
+
+import numpy as np
+
+from openpilot.common.realtime import DT_CTRL
+from openpilot.selfdrive.nav_assist.tests.nta_fixtures import _MapSM, _VM, _assist_on_corner
+from openpilot.selfdrive.nav_assist.turn.assist import RouteCurvatureProfile
+from openpilot.selfdrive.nav_assist.ui.panel import maneuver_arrow_flip, maneuver_arrow_shape
+
+
+def _cs(v_kph, **kw):
+  base = dict(vEgo=v_kph / 3.6, steeringTorque=0.0, steeringPressed=False,
+              steeringAngleDeg=0.0, steeringRateDeg=0.0, leftBlinker=False, rightBlinker=False)
+  base.update(kw)
+  return SimpleNamespace(**base)
+
+
+def _lp():
+  return SimpleNamespace(angleOffsetDeg=0.0, roll=0.0)
+
+
+def _loop():
+  radius = 40.0
+  ang = np.linspace(0.0, 1.5 * np.pi, int(radius * 1.5 * np.pi / 2.0) + 1)
+  return RouteCurvatureProfile.from_local_xy(radius * np.sin(ang), -radius * (1.0 - np.cos(ang)))
+
+
+def _left_corner_route():
+  xs = list(np.arange(0.0, 80.0, 2.0))
+  ys = [0.0] * len(xs)
+  for d in np.arange(2.0, 60.0, 2.0):
+    xs.append(80.0)
+    ys.append(d)
+  return RouteCurvatureProfile.from_local_xy(xs, ys)
+
+
+def _place(assist, profile, s_est):
+  assist._route.profile = profile
+  assist._est.s_est = s_est
+  assist._est.available = True
+  assist._est.on_route = True
+  assist._est._have_fix = True
+
+
+def _drive_loop(speed_kph, k_in, seconds=24.0):
+  profile = _loop()
+  assist, _ = _assist_on_corner()
+  _place(assist, profile, float(profile.s[0]))
+  v = speed_kph / 3.6
+  x = float(profile.x[0])
+  y = float(profile.y[0])
+  bearing = math.degrees(math.atan2(profile.x[1] - profile.x[0], profile.y[1] - profile.y[0])) % 360.0
+  start_bearing = bearing
+  kappa = 0.0
+  peak = 0.0
+  engaged = 0
+  for _ in range(int(seconds / DT_CTRL)):
+    s_true, _xtrack = profile.project((x, y), 0.0, float(profile.s[-1]))
+    _place(assist, profile, s_true)
+    cmd = assist.update(k_in, _cs(speed_kph), _MapSM(distance=12.0, mtype='turn', modifier='right'),
+                        kappa, _VM(), _lp(), 0.2, True)
+    peak = max(peak, cmd)
+    if cmd > k_in + 1e-4:
+      engaged += 1
+    kappa += (cmd - kappa) * (DT_CTRL / 0.3)
+    bearing = (bearing + math.degrees(v * kappa * DT_CTRL)) % 360.0
+    x += v * math.sin(math.radians(bearing)) * DT_CTRL
+    y += v * math.cos(math.radians(bearing)) * DT_CTRL
+  turned = (bearing - start_bearing) % 360.0
+  return turned, peak, engaged
+
+
+def test_ramp_loop_still_assisted_at_30_and_40():
+  # Pre-change peaks with the same inputs were 0.02573 at 30 km/h and 0.02500 at 40 km/h.
+  for speed, baseline in ((30.0, 0.02573), (40.0, 0.02500)):
+    _turned, peak, engaged = _drive_loop(speed, 0.010)
+    assert engaged > 100
+    assert peak >= 0.9 * baseline
+
+
+def test_wrong_nav_on_straight_adds_no_curvature():
+  profile = _left_corner_route()
+  feature = profile.features[0]
+  assert feature[2] < 0
+  for speed in (26.0, 32.0, 39.0):
+    for k_in in (-0.003, -0.005):
+      assist, _ = _assist_on_corner()
+      _place(assist, profile, feature[0] - 20.0)
+      out = k_in
+      for _ in range(40):
+        out = assist.update(k_in, _cs(speed), _MapSM(distance=20.0, modifier='left'),
+                            k_in, _VM(), _lp(), 0.2, True)
+      assert out == k_in
+      assert assist._w == 0.0
+
+
+def test_passed_instruction_does_not_confirm_or_conflict():
+  assist, profile = _assist_on_corner()
+  corner_s = float(profile.s[int(np.argmax(profile.kappa >= 0.03))])
+  _place(assist, profile, corner_s - 4.0)
+  cs = _cs(30.0)
+  # A passed opposite instruction must not disable the feature.
+  assert assist._direction_conflict(_MapSM(distance=-4.0, modifier='left'), cs, 1) is False
+  # A passed same-direction instruction must not confirm a >25 km/h turn.
+  feature = profile.features[0]
+  key = (round(feature[0], 1), round(feature[1], 1), feature[2])
+  assert assist._nav_turn_confirmed(_MapSM(distance=-4.0, modifier='right'), cs, feature, key) is False
+  # |dpsi| of this corner is 90 deg, so keep model curvature below the ramp-loop gate.
+  out = assist.update(0.003, cs, _MapSM(distance=-4.0, modifier='right'), 0.003, _VM(), _lp(), 0.2, True)
+  assert out == 0.003
+
+
+def test_low_speed_curve_assist_unchanged_without_nav_turn():
+  assist, profile = _assist_on_corner()
+  corner_s = float(profile.s[int(np.argmax(profile.kappa >= 0.03))])
+  _place(assist, profile, corner_s - 6.0)
+  peak = 0.0
+  for _ in range(80):
+    peak = max(peak, assist.update(0.0, _cs(14.0), _MapSM(distance=80.0, mtype='continue', modifier='straight'),
+                                   0.0, _VM(), _lp(), 0.2, True))
+  assert peak > 0.02
+
+
+def test_uturn_arrow_points_left():
+  assert maneuver_arrow_flip('uturn') == -1
+  assert maneuver_arrow_flip('left') == -1
+  assert maneuver_arrow_flip('right') == 1
+  uturn = maneuver_arrow_shape('uturn')
+  left = maneuver_arrow_shape('left')
+  right = maneuver_arrow_shape('right')
+  assert uturn[-1][0] < 0.0
+  assert left[-2][0] < 0.0
+  assert right[-2][0] > 0.0

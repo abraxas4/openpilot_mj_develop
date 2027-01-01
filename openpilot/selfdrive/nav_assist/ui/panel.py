@@ -18,6 +18,26 @@ from openpilot.system.ui.lib.application import FontWeight, MousePos, TextAlignm
 from openpilot.system.ui.widgets import Widget
 from openpilot.system.ui.widgets.label import UnifiedLabel, gui_label
 
+def maneuver_arrow_flip(direction: str) -> int:
+  text = (direction or '').strip().lower()
+  if 'uturn' in text or 'left' in text:
+    return -1
+  return 1
+
+
+def maneuver_arrow_shape(direction: str) -> list[tuple[float, float]]:
+  text = (direction or '').strip().lower()
+  if text in ('straight', ''):
+    return [(0, 14), (0, -12), (-6, -5), (0, -12), (6, -5)]
+  flip = maneuver_arrow_flip(text)
+  if 'uturn' in text:
+    # Left U-turn: up the right stem, across, then down into a left-side arrow head.
+    return [(-flip * 8, 14), (-flip * 8, -8), (flip * 8, -8), (flip * 8, 6),
+            (flip * 3, 1), (flip * 8, 6), (flip * 13, 1)]
+  return [(-flip * 9, 14), (-flip * 9, -4), (-flip * 2, -9), (flip * 9, -9),
+          (flip * 3, -15), (flip * 9, -9), (flip * 3, -3)]
+
+
 # Sized for the 2160x1080 3X screen: large enough to read while driving, small enough to leave
 # the bottom-right NAV controls free and clear of top-right HUD debug text (BRK/TPMS).
 PANEL_WIDTH = 380
@@ -114,13 +134,8 @@ class NavigationPanel(Widget):
                 alignment_vertical=TextAlignmentVertical.TOP)
 
   def _draw_maneuver_arrow(self, x: float, y: float, direction: str):
-    flip = -1 if 'left' in direction else 1
     scale = 1.8
-    if direction in ('straight', ''):
-      shape = [(0, 14), (0, -12), (-6, -5), (0, -12), (6, -5)]
-    else:
-      shape = [(-flip * 9, 14), (-flip * 9, -4), (-flip * 2, -9), (flip * 9, -9),
-               (flip * 3, -15), (flip * 9, -9), (flip * 3, -3)]
+    shape = maneuver_arrow_shape(direction)
     points = [rl.Vector2(x + 40 + scale * px, y + 38 + scale * py) for px, py in shape]
     for a, b in itertools.pairwise(points):
       rl.draw_line_ex(a, b, 8, self._accent)

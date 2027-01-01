@@ -85,6 +85,14 @@ K_DRV_BAND = 0.05
 LOW_SPEED_FULL_KPH = 12.0
 LOW_SPEED_BLEND_KPH = 18.0
 LOW_SPEED_SCALE = 1.18
+GUARD_KPH = 25.0
+PASSED_INSTRUCTION_M = -3.0
+NAV_CONFIRM_BEFORE_M = 25.0
+NAV_CONFIRM_AFTER_M = 15.0
+RAMP_LOOP_DPSI_DEG = 60.0
+RAMP_LOOP_K_IN = 0.004
+NEW_ENGAGE_FRAC = 0.25
+NEW_ENGAGE_ACCEL = 2.7
 
 _A_ALLOW_KPH = np.array([0.0, 20.0, 40.0, 60.0, 80.0])
 _A_ALLOW = np.array([4.0, 4.0, 3.5, 3.0, 2.5])
@@ -126,6 +134,59 @@ def low_speed_scale(v_ego: float) -> float:
 
 def lookahead_m(v_ego: float, lat_delay: float) -> float:
   return float(np.clip(float(v_ego) * (float(lat_delay) + 0.3), 2.0, 15.0))
+
+
+def above_guard_speed(v_ego: float) -> bool:
+  return float(v_ego) * 3.6 > GUARD_KPH
+
+
+def instruction_passed(distance_m: float) -> bool:
+  return float(distance_m) < PASSED_INSTRUCTION_M
+
+
+def instruction_distance_m(CS, sm) -> float | None:
+  try:
+    dist = float(sm['navInstruction'].maneuverDistance)
+  except (KeyError, TypeError, AttributeError, ValueError):
+    return None
+  try:
+    now = int(sm.logMonoTime['carState']) * 1e-9
+    sent = int(sm.logMonoTime['navInstruction']) * 1e-9
+    dist -= float(CS.vEgo) * max(0.0, now - sent)
+  except (KeyError, TypeError, AttributeError, ValueError):
+    pass
+  return dist
+
+
+def ramp_loop_allows(dpsi: float, sign: int, k_in: float) -> bool:
+  return abs(math.degrees(float(dpsi))) >= RAMP_LOOP_DPSI_DEG and int(sign) * float(k_in) >= RAMP_LOOP_K_IN
+
+
+def feature_peak_kappa(profile: RouteCurvatureProfile, start: float, end: float) -> float:
+  if len(profile.s) == 0:
+    return 0.0
+  mask = (profile.s >= float(start)) & (profile.s <= float(end))
+  if not np.any(mask):
+    return 0.0
+  return float(np.max(np.abs(profile.kappa[mask])))
+
+
+def new_engagement_floor(v_ego: float, peak_kappa: float) -> float:
+  v = max(float(v_ego), 0.1)
+  return NEW_ENGAGE_FRAC * min(float(peak_kappa), NEW_ENGAGE_ACCEL / (v * v))
+
+
+def driver_commits_turn(CS, sign: int) -> bool:
+  try:
+    torque = float(CS.steeringTorque)
+  except (TypeError, ValueError, AttributeError):
+    torque = 0.0
+  toward = (sign > 0 and torque < 0.0) or (sign < 0 and torque > 0.0)
+  if toward and abs(torque) >= T_INTENT_ON:
+    return True
+  left = bool(getattr(CS, 'leftBlinker', False))
+  right = bool(getattr(CS, 'rightBlinker', False))
+  return (sign < 0 and left and not right) or (sign > 0 and right and not left)
 
 
 def heading_taper_scale(v_ego: float, sign: int, heading_err: float) -> float:
@@ -1149,6 +1210,7 @@ class NavTurnAssist:
     self._feature_key = None
     self._cancelled = set()
     self._ramp_latched = set()
+    self._nav_confirmed_key = None
     self._frames = 0
     self._enabled = True
     self._dest = None
@@ -1177,7 +1239,7 @@ class NavTurnAssist:
     self._track(CS, sm, curvature, allow_search=ready_before and self._route.profile.ready)
     if not self._can_assist(CS, sm, active):
       return self._release(k_in, 'pass')
-    feature = self._active_feature(CS, sm)
+    feature = self._active_feature(CS, sm, k_in)
     maneuver_dir = self._maneuver_direction(CS, sm)
     k_out = k_in
     k_nav = 0.0
@@ -1219,6 +1281,7 @@ class NavTurnAssist:
     self._fade = 0.0
     self._cancelled.clear()
     self._ramp_latched.clear()
+    self._nav_confirmed_key = None
 
   def fail_fade(self, k_in: float) -> float:
     """Used after an exception: keep fading the last assist delta."""
@@ -1355,7 +1418,7 @@ class NavTurnAssist:
       return False
     return v_ego >= V_ASSIST_MIN and speed_weight(v_ego) > 0.0
 
-  def _active_feature(self, CS, sm):
+  def _active_feature(self, CS, sm, k_in: float = 0.0):
     profile = self._route.profile
     feature = _next_feature(profile, self._est.s_est)
     if feature is None:
@@ -1379,12 +1442,47 @@ class NavTurnAssist:
       return None
     if not self._ramp_confirmed(sm, CS, start, end, sign, key):
       return None
+    if not self._speed_guard_allows(sm, CS, feature, key, k_in, v_ego):
+      return None
     return feature
+
+  def _speed_guard_allows(self, sm, CS, feature, key, k_in: float, v_ego: float) -> bool:
+    if not above_guard_speed(v_ego):
+      return True
+    _start, _end, sign, dpsi = feature
+    confirmed = self._nav_turn_confirmed(sm, CS, feature, key)
+    if not confirmed and not ramp_loop_allows(dpsi, sign, k_in):
+      return False
+    if self._w > 0.0:
+      return True
+    peak = feature_peak_kappa(self._route.profile, feature[0], feature[1])
+    if sign * float(k_in) >= new_engagement_floor(v_ego, peak):
+      return True
+    return driver_commits_turn(CS, sign)
+
+  def _nav_turn_confirmed(self, sm, CS, feature, key) -> bool:
+    if self._nav_confirmed_key == key:
+      return True
+    start, end, sign, _dpsi = feature
+    try:
+      instr = sm['navInstruction']
+      direction = hint_direction(getattr(instr, 'maneuverType', ''), getattr(instr, 'maneuverModifier', ''))
+    except (KeyError, TypeError, AttributeError):
+      return False
+    dist = instruction_distance_m(CS, sm)
+    if direction != sign or dist is None or instruction_passed(dist):
+      return False
+    point = self._est.s_est + dist
+    if start - NAV_CONFIRM_BEFORE_M <= point <= end + NAV_CONFIRM_AFTER_M:
+      self._nav_confirmed_key = key
+      return True
+    return False
 
   def _leave_feature(self) -> None:
     self._feature_key = None
     self._psi_entry = None
     self._psi_ego = 0.0
+    self._nav_confirmed_key = None
 
   def _direction_conflict(self, sm, CS, sign: int) -> bool:
     try:
@@ -1395,12 +1493,12 @@ class NavTurnAssist:
       return False
     if direction == 0:
       return False
-    try:
-      now = int(sm.logMonoTime['carState']) * 1e-9
-      sent = int(sm.logMonoTime['navInstruction']) * 1e-9
-      dist -= float(CS.vEgo) * max(0.0, now - sent)
-    except (KeyError, TypeError, AttributeError, ValueError):
-      pass
+    corrected = instruction_distance_m(CS, sm)
+    if corrected is None:
+      return False
+    dist = corrected
+    if instruction_passed(dist):
+      return False
     point = self._est.s_est + dist
     feature = _next_feature(self._route.profile, self._est.s_est)
     if feature is None:

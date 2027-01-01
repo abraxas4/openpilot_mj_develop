@@ -351,13 +351,16 @@ def test_long_loop_direction_conflict_uses_feature_span():
   feature = profile.features[0]
   start, end, sign, _ = feature
   assert end - start > 50.0
-  assist._est.s_est = start + 5.0
+  assist._est.s_est = start
   cs = SimpleNamespace(vEgo=8.0)
   # An opposite turn at the loop exit must not cancel the loop.
   dist = (end - 5.0) - assist._est.s_est
   assert assist._direction_conflict(_MapSM(distance=dist, modifier='left'), cs, sign) is False
   # An opposite turn at this feature's entry is a real conflict.
   assert assist._direction_conflict(_MapSM(distance=start - assist._est.s_est, modifier='left'), cs, sign) is True
+  # A turn already more than 3 m behind is ignored.
+  assist._est.s_est = start + 5.0
+  assert assist._direction_conflict(_MapSM(distance=start - assist._est.s_est, modifier='left'), cs, sign) is False
 
 
 def _drive_route_updates(coords, fix_lon, fix_lat, cycles_limit=30000):
@@ -447,7 +450,7 @@ def test_loop_and_s_curve_stay_engaged_with_later_left_turn():
   assist._est.s_est = 0.5 * (start + end)
   assist._est.available = True
   assist._est.on_route = True
-  cs = SimpleNamespace(vEgo=8.0, steeringTorque=0.0, steeringPressed=False, steeringAngleDeg=0.0, steeringRateDeg=0.0)
+  cs = SimpleNamespace(vEgo=5.5, steeringTorque=0.0, steeringPressed=False, steeringAngleDeg=0.0, steeringRateDeg=0.0)
   out = 0.0
   for _ in range(40):
     out = assist.update(0.0, cs, _MapSM(distance=end - assist._est.s_est + 10.0, modifier='left'), 0.02, _VM(),
@@ -600,11 +603,12 @@ def _drive_moving_route(km, speed=12.0, seconds=8.0):
       )
       sm.logMonoTime['carState'] = int(now * 1e9)
       sm.logMonoTime['gpsLocation'] = int(now * 1e9)
-      out = assist.update(0.0, cs, sm, 0.02 if s_true > 70.0 else 0.0, _VM(),
+      k_in = 0.02 if s_true > 70.0 else 0.0
+      out = assist.update(k_in, cs, sm, k_in, _VM(),
                           SimpleNamespace(angleOffsetDeg=0.0, roll=0.0), 0.2, True)
       if assist._est.search_pending:
         assert assist._est.available is False
-      if out > 0.01:
+      if assist.debug.mode == 'assist' and out > k_in:
         engaged = True
       if moved_at is None and s_true >= 60.0:
         moved_at = assist._est.s_est
