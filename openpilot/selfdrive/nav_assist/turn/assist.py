@@ -117,20 +117,15 @@ BLIND_SEEN_K = 0.008  # the camera shows essentially no turn yet
 PLAN_AHEAD_S = 3.0
 PLAN_TURN_DEG = 8.0  # the camera's own path already bends this much within PLAN_AHEAD_S
 BLIND_CORNER_DEG = 35.0  # a smaller bend on the map can be a lane offset, not a corner
-OPPOSE_MEAN_K = 0.001  # of the camera curvature averaged over OPPOSE_MEAN_S, so frame noise does not count
-OPPOSE_MEAN_S = 0.2
-BLIND_END_K = 0.008  # held this long, the camera has the corner and the map never leads it again
-BLIND_END_S = 0.2
-BLIND_OPPOSE_K = 0.004
+OPPOSE_NOISE_K = 0.002
 SEEN_NO_ADD_KPH = 15.0
 VISION_RESUME_K = 0.015
 VISION_DONE_KPH = 18.0
 COMMIT_MARGIN = 0.05  # the driver is turning in too
 HEADING_LEAD_MIN_DEG = 10.0  # below this it is GPS and map noise
 # A corner the camera never saw: the map may lead once the car is this far behind the route heading.
-_BLIND_LAG_DEG = np.array([10.0, 25.0])
-_BLIND_KPH = np.array([14.0, 16.0])
-_BLIND_MAX = np.array([0.22, 0.085])  # enough for a 12 m radius; more only steers further when the map is early
+_BLIND_LAG_DEG = np.array([10, 25])
+_BLIND_MARGIN = np.array([0.0, 0.22])
 
 _A_ALLOW_KPH = np.array([0.0, 20.0, 40.0, 60.0, 80.0])
 _A_ALLOW = np.array([4.0, 4.0, 3.5, 3.0, 2.5])
@@ -1252,10 +1247,6 @@ class NavTurnAssist:
     self._vision_turn_key = None
     self._vision_done_key = None
     self._blind_lag_key = None
-    self._camera_has_key = None
-    self._camera_seen_s = 0.0
-    self._seen_mean = 0.0
-    self._camera_away_s = 0.0
     self._sm = None
     self._commit_s = 0.0
     self._commit_dir = 0
@@ -1468,11 +1459,8 @@ class NavTurnAssist:
       if not cont:
         self._psi_entry = self._route.profile.psi_at(self._est.s_est)
         self._psi_ego = self._heading_lead(sign)
-      else:
-        if self._vision_turn_key == prev:
-          self._vision_turn_key = key
-        if self._camera_has_key == prev:
-          self._camera_has_key = key
+      elif self._vision_turn_key == prev:
+        self._vision_turn_key = key
     self._psi_ego += float(curvature) * v_ego * DT_CTRL
 
   def _heading_lead(self, sign: int) -> float:
@@ -1721,24 +1709,16 @@ class NavTurnAssist:
     seen = sign * float(k_in)
     if seen >= VISION_TURN_K:
       self._vision_turn_key = key
-    saw_turn = self._vision_turn_key == key
-    # Once the camera has shown the turn, or a turn the other way, or its path bends into the corner, the map never
-    # leads this corner again. While the map steers, the camera sees less of the turn, so waiting for a stronger
-    # camera would only steer further.
-    self._camera_seen_s = self._camera_seen_s + DT_CTRL if seen >= BLIND_END_K else 0.0
-    self._camera_away_s = self._camera_away_s + DT_CTRL if seen <= -BLIND_OPPOSE_K else 0.0
-    if kph >= SEEN_NO_ADD_KPH and (saw_turn or max(self._camera_seen_s, self._camera_away_s) >= BLIND_END_S or self._plan_turns(sign)):
-      self._camera_has_key = key
-    self._seen_mean += (seen - self._seen_mean) * DT_CTRL / OPPOSE_MEAN_S
     profile = self._route.profile
     entry = self._psi_entry if self._psi_entry is not None else profile.psi_at(self._est.s_est)
     if sign * (profile.psi_at(end) - entry - self._psi_ego) <= EXIT_HEADING_RAD:
       return 0.0
     oppose = float(np.interp(kph, _VISION_KPH, _VISION_OPPOSE))
     if kph >= VISION_DONE_KPH:
-      oppose = BLIND_OPPOSE_K
-    if seen < -oppose or (kph >= VISION_DONE_KPH and self._seen_mean < -OPPOSE_MEAN_K):
+      oppose = OPPOSE_NOISE_K  # above walking pace any camera curvature against the turn means no map addition
+    if seen < -oppose:
       return 0.0
+    saw_turn = self._vision_turn_key == key
     if saw_turn and kph >= VISION_DONE_KPH and seen <= EXIT_K_IN:
       self._vision_done_key = key
     elif seen >= VISION_RESUME_K or kph < VISION_DONE_KPH:
@@ -1746,16 +1726,18 @@ class NavTurnAssist:
     if self._vision_done_key == key:
       return 0.0
     margin = float(np.interp(kph, _VISION_KPH, _VISION_MARGIN))
-    # A corner the camera does not see: the map leads.
+    # A corner the camera does not see: the map leads, and keeps leading until the camera confirms the turn.
     blind = False
-    if kph <= GUARD_KPH and abs(math.degrees(_dpsi)) >= BLIND_CORNER_DEG and not saw_turn and self._camera_has_key != key:
+    if kph <= GUARD_KPH and abs(math.degrees(_dpsi)) >= BLIND_CORNER_DEG:
       lag = math.degrees(sign * (profile.psi_at(self._est.s_est) - entry - self._psi_ego))
-      if lag >= _BLIND_LAG_DEG[0]:
+      if self._blind_lag_key == key:
+        if saw_turn:
+          self._blind_lag_key = None
+      elif not saw_turn and seen < BLIND_SEEN_K and lag >= _BLIND_LAG_DEG[0] and not self._plan_turns(sign):
         self._blind_lag_key = key
       blind = self._blind_lag_key == key
       if blind:
-        blind_max = float(np.interp(kph, _BLIND_KPH, _BLIND_MAX))
-        margin = max(margin, float(np.interp(lag, _BLIND_LAG_DEG, [0.0, blind_max])))
+        margin = max(margin, float(np.interp(lag, _BLIND_LAG_DEG, _BLIND_MARGIN)))
         # Finish the last degrees before the window ends.
         if self._est.s_est >= end and lag > 2.0:
           margin = max(margin, 0.02)
@@ -1765,7 +1747,7 @@ class NavTurnAssist:
     limit = VISION_GAIN * max(0.0, seen) + margin
     small = abs(math.degrees(_dpsi)) < BLIND_CORNER_DEG
     # Once the camera is already drawing the turn, the map may not add more curvature above walking pace.
-    if kph >= SEEN_NO_ADD_KPH and (seen >= BLIND_SEEN_K or small) and not committed:
+    if kph >= SEEN_NO_ADD_KPH and (seen >= BLIND_SEEN_K or small) and not committed and not blind:
       limit = min(limit, max(0.0, seen))
     return sign * min(sign * float(k_nav), limit)
 

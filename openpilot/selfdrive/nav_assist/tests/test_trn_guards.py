@@ -812,47 +812,6 @@ def test_blind_corner_holds_while_camera_hovers():
   assert turned >= 80.0, f'hover turn {turned:.1f}'
 
 
-def _blind_then(k_after, seconds=0.8):
-  """A blind corner at 20 km/h: the map leads, then the camera changes to k_after and stays there."""
-  profile = _arc_route(14.0, 90.0)
-  feature = profile.features[0]
-  assist, _ = _assist_on_corner()
-  v = 20.0 / 3.6
-  s = feature[0] - 8.0
-  led = 0.0
-  after = []
-  for _ in range(int(6.0 / DT_CTRL)):
-    lead = led > 0.03
-    if lead and len(after) >= int(seconds / DT_CTRL):
-      break
-    _place(assist, profile, s)
-    k_in = k_after if lead else 0.0
-    out = assist.update(k_in, _cs(20.0), _MapSM(distance=max(-2.0, feature[0] - s), modifier='right'),
-                        0.0, _VM(), _lp(), 0.2, True)
-    if lead:
-      after.append(out - k_in)
-    led = max(led, out)
-    s += v * DT_CTRL
-  assert led > 0.03, 'the map never led'
-  return after, assist, profile, s
-
-
-def test_weak_camera_ends_blind_lead_at_once():
-  # While the map steers, the camera sees less of the turn and may never reach VISION_TURN_K.
-  after, _assist, _profile, _s = _blind_then(0.012)
-  assert max(after) <= 1e-6, f'map added {max(after):.4f} above a camera that already shows the turn'
-
-
-def test_blind_lead_does_not_return_after_camera_showed_the_turn():
-  for shown in (0.012, -0.006):
-    after, assist, profile, s = _blind_then(shown, seconds=0.5)
-    extra = 0.0
-    for _ in range(40):
-      _place(assist, profile, s)
-      extra = max(extra, assist.update(0.0, _cs(20.0), _MapSM(distance=-2.0, modifier='right'), 0.0, _VM(), _lp(), 0.2, True))
-    assert extra <= _vision_margin(20.0) + 1e-3, f'map led again with {extra:.4f} after the camera showed {shown}'
-
-
 def test_camera_plan_blocks_blind_lead():
   profile = _arc_route(14.0, 90.0)
   feature = profile.features[0]
