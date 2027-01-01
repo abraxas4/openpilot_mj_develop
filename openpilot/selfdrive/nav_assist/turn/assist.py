@@ -114,10 +114,6 @@ _VISION_OPPOSE = np.array([0.05, 0.03, 0.01, 0.005])
 VISION_GAIN = 1.3
 VISION_TURN_K = 0.02
 BLIND_SEEN_K = 0.008  # the camera shows essentially no turn yet
-PLAN_AHEAD_S = 3.0
-PLAN_TURN_DEG = 8.0  # the camera's own path already bends this much within PLAN_AHEAD_S
-BLIND_CORNER_DEG = 35.0  # a smaller bend on the map can be a lane offset, not a corner
-OPPOSE_NOISE_K = 0.002
 SEEN_NO_ADD_KPH = 15.0
 VISION_RESUME_K = 0.015
 VISION_DONE_KPH = 18.0
@@ -1247,7 +1243,6 @@ class NavTurnAssist:
     self._vision_turn_key = None
     self._vision_done_key = None
     self._blind_lag_key = None
-    self._sm = None
     self._commit_s = 0.0
     self._commit_dir = 0
     self._nav_inherited_key = None
@@ -1288,7 +1283,6 @@ class NavTurnAssist:
     self._commit_dir = d
     if not self._can_assist(CS, sm, active):
       return self._release(k_in, 'pass')
-    self._sm = sm
     feature = self._active_feature(CS, sm, k_in)
     if feature is not None and self._exit_ready(feature, k_in, CS):
       feature = None
@@ -1692,15 +1686,6 @@ class NavTurnAssist:
     target = (k_ff + k_fb) * heading_taper_scale(v_ego, sign, psi_aim - self._psi_ego)
     return float(np.clip(target, -allow, allow))
 
-  def _plan_turns(self, sign: int) -> bool:
-    """The camera's own path bends into this corner further ahead: it is not blind, only later than the map says."""
-    try:
-      plan = self._sm['modelV2'].orientation
-      return any(float(t) <= PLAN_AHEAD_S and math.degrees(sign * float(z)) >= PLAN_TURN_DEG
-                 for t, z in zip(plan.t, plan.z, strict=False))
-    except (KeyError, TypeError, AttributeError, ValueError):
-      return False
-
   def _limit_nav(self, k_nav: float, k_in: float, feature, v_ego: float) -> float:
     """Keep the map's curvature within what the camera sees and the heading still to turn. 0.0 adds nothing."""
     start, end, sign, _dpsi = feature
@@ -1715,7 +1700,7 @@ class NavTurnAssist:
       return 0.0
     oppose = float(np.interp(kph, _VISION_KPH, _VISION_OPPOSE))
     if kph >= VISION_DONE_KPH:
-      oppose = OPPOSE_NOISE_K  # above walking pace any camera curvature against the turn means no map addition
+      oppose = 0.0  # above walking pace any camera curvature against the turn means no map addition
     if seen < -oppose:
       return 0.0
     saw_turn = self._vision_turn_key == key
@@ -1726,29 +1711,20 @@ class NavTurnAssist:
     if self._vision_done_key == key:
       return 0.0
     margin = float(np.interp(kph, _VISION_KPH, _VISION_MARGIN))
-    # A corner the camera does not see: the map leads, and keeps leading until the camera confirms the turn.
-    blind = False
-    if kph <= GUARD_KPH and abs(math.degrees(_dpsi)) >= BLIND_CORNER_DEG:
+    if not saw_turn and seen < BLIND_SEEN_K and kph <= GUARD_KPH:
       lag = math.degrees(sign * (profile.psi_at(self._est.s_est) - entry - self._psi_ego))
-      if self._blind_lag_key == key:
-        if saw_turn:
-          self._blind_lag_key = None
-      elif not saw_turn and seen < BLIND_SEEN_K and lag >= _BLIND_LAG_DEG[0] and not self._plan_turns(sign):
+      margin = max(margin, float(np.interp(lag, _BLIND_LAG_DEG, _BLIND_MARGIN)))
+      if lag >= _BLIND_LAG_DEG[0]:
         self._blind_lag_key = key
-      blind = self._blind_lag_key == key
-      if blind:
-        margin = max(margin, float(np.interp(lag, _BLIND_LAG_DEG, _BLIND_MARGIN)))
-        # Finish the last degrees before the window ends.
-        if self._est.s_est >= end and lag > 2.0:
-          margin = max(margin, 0.02)
-    committed = kph <= INTENT_MAX_KPH and self._commit_s >= COMMIT_HOLD_S and self._commit_dir == sign
-    if committed:
+      # After a blind corner has already lagged, finish the last degrees before the window ends.
+      if self._blind_lag_key == key and self._est.s_est >= end and lag > 2.0:
+        margin = max(margin, 0.02)
+    if kph <= INTENT_MAX_KPH and self._commit_s >= COMMIT_HOLD_S and self._commit_dir == sign:
       margin = max(margin, COMMIT_MARGIN)
     limit = VISION_GAIN * max(0.0, seen) + margin
-    small = abs(math.degrees(_dpsi)) < BLIND_CORNER_DEG
     # Once the camera is already drawing the turn, the map may not add more curvature above walking pace.
-    if kph >= SEEN_NO_ADD_KPH and (seen >= BLIND_SEEN_K or small) and not committed and not blind:
-      limit = min(limit, max(0.0, seen))
+    if kph >= SEEN_NO_ADD_KPH and seen >= BLIND_SEEN_K:
+      limit = min(limit, seen)
     return sign * min(sign * float(k_nav), limit)
 
   def _blend(self, k_in, k_nav, sign, CS) -> float:
