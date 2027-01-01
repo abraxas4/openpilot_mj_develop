@@ -49,4 +49,4 @@ Hangul keyboard files are separate and stay when this package is removed.
 - `python3 -c "import openpilot.selfdrive.controls.controlsd"`
 - `python3 -c "import openpilot.selfdrive.modeld.modeld"`
 - `python3 -c "import openpilot.selfdrive.navigation.navd"`
-- `pytest openpilot/selfdrive/nav_assist/tests/test_ui_widgets.py`
+- `pytest openpilot/selfdrive/nav_assist/tests/test_ui_widgets.py` (no display -> run with `xvfb-run -a`)

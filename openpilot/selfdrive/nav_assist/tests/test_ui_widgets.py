@@ -5,7 +5,6 @@ import importlib
 import inspect
 import os
 import pkgutil
-import shutil
 
 os.environ.setdefault("SCALE", "1")
 
@@ -29,9 +28,7 @@ def _widget_subclasses() -> list[type]:
 
 
 def _display_available() -> bool:
-  if os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"):
-    return True
-  return shutil.which("xvfb-run") is not None
+  return bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
 
 
 def test_nav_assist_widgets_are_concrete():
