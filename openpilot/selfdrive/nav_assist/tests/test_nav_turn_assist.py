@@ -608,8 +608,10 @@ def _drive_moving_route(km, speed=12.0, seconds=8.0):
                           SimpleNamespace(angleOffsetDeg=0.0, roll=0.0), 0.2, True)
       if assist._est.search_pending:
         assert assist._est.available is False
-      if assist.debug.mode == 'assist' and out > k_in:
+      if assist.debug.mode == 'assist':
         engaged = True
+      if k_in > 0.0 and out > k_in + 1e-6:
+        engaged = False
       if moved_at is None and s_true >= 60.0:
         moved_at = assist._est.s_est
     assert assist._est._last_fix_mono != last_fix_mono
@@ -626,7 +628,8 @@ def test_long_route_tracks_moving_gps(km):
   assist, engaged, s_true = _drive_moving_route(km, speed=12.0, seconds=8.0)
   assert s_true > 60.0
   assert abs(assist._est.s_est - s_true) < 8.0
-  # After the car reaches the turn, fresh GPS must let the assist engage.
+  # Fresh GPS still lets the turn engage. At 43 km/h the camera already sees the
+  # turn, so the map must not command curvature above the camera.
   assert engaged
 
 
