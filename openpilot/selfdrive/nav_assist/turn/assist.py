@@ -99,6 +99,7 @@ EXIT_HEADING_RAD = math.radians(2.0)
 FEATURE_HANDOVER_M = 10.0
 EXIT_K_IN = 0.005
 EXIT_FADE_S = 0.15
+MODEL_TURNED_K = 0.03
 
 _A_ALLOW_KPH = np.array([0.0, 20.0, 40.0, 60.0, 80.0])
 _A_ALLOW = np.array([4.0, 4.0, 3.5, 3.0, 2.5])
@@ -1229,6 +1230,7 @@ class NavTurnAssist:
     self._cancelled = set()
     self._ramp_latched = set()
     self._nav_confirmed_key = None
+    self._model_turned_key = None
     self._frames = 0
     self._enabled = True
     self._dest = None
@@ -1661,7 +1663,11 @@ class NavTurnAssist:
       return False
     profile = self._route.profile
     entry = self._psi_entry if self._psi_entry is not None else profile.psi_at(self._est.s_est)
-    if sign * (profile.psi_at(end) - entry - self._psi_ego) > EXIT_HEADING_RAD:
+    key = (round(feature[0], 1), round(end, 1), sign)
+    if sign * float(k_in) >= MODEL_TURNED_K:
+      self._model_turned_key = key
+    if self._model_turned_key != key and \
+       sign * (profile.psi_at(end) - entry - self._psi_ego) > EXIT_HEADING_RAD:
       return False
     if self._est.s_est > end + EXIT_TAIL_M:
       return True

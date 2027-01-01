@@ -241,6 +241,61 @@ def test_low_speed_arcs_still_turn_when_model_is_straight():
       assert turned >= 85.0, f'radius {radius} at {speed} km/h turned {turned:.1f}'
 
 
+def _drive_map_real(model_turns):
+  map_profile = _arc_route(10.0, 90.0, lead=24.0, tail=24.0)
+  real_profile = _arc_route(10.0, 80.0, lead=24.0, tail=30.0)
+  feature = map_profile.features[0]
+  assist, _ = _assist_on_corner()
+  _place(assist, map_profile, float(map_profile.s[0]))
+  speed_kph = 14.0
+  v = speed_kph / 3.6
+  x = float(real_profile.x[0])
+  y = float(real_profile.y[0])
+  bearing = math.degrees(math.atan2(real_profile.x[1] - real_profile.x[0], real_profile.y[1] - real_profile.y[0])) % 360.0
+  start_bearing = bearing
+  kappa = 0.0
+  straight_at = None
+  released_at = None
+  held_after = False
+  real_end = float(real_profile.features[0][1])
+  for step in range(int(16.0 / DT_CTRL)):
+    s_real, _ = real_profile.project((x, y), 0.0, float(real_profile.s[-1]))
+    s_map, _ = map_profile.project((x, y), 0.0, float(map_profile.s[-1]))
+    _place(assist, map_profile, s_map)
+    turned = (bearing - start_bearing) % 360.0
+    if model_turns and turned < 80.0 and s_real < real_end:
+      k_in = 0.04
+    else:
+      k_in = 0.0 if not model_turns else 0.004
+    cmd = assist.update(k_in, _cs(speed_kph), _MapSM(distance=max(-2.0, feature[0] - s_map), modifier='right'),
+                        kappa, _VM(), _lp(), 0.2, True)
+    extra = abs(cmd - k_in)
+    if model_turns and k_in <= 0.005 and straight_at is None and turned >= 70.0:
+      straight_at = step * DT_CTRL
+    if straight_at is not None and released_at is None and extra <= 1e-3:
+      released_at = step * DT_CTRL - straight_at
+    if not model_turns and turned >= 78.0 and s_map + 1.0 >= feature[1]:
+      lag = abs(math.degrees(map_profile.psi_at(feature[1]) - map_profile.psi_at(feature[0]) - assist._psi_ego))
+      if lag > 2.0:
+        held_after = extra > 0.01 and assist.debug.mode == 'assist'
+        break
+    kappa += (cmd - kappa) * (DT_CTRL / 0.3)
+    bearing = (bearing + math.degrees(v * kappa * DT_CTRL)) % 360.0
+    x += v * math.sin(math.radians(bearing)) * DT_CTRL
+    y += v * math.cos(math.radians(bearing)) * DT_CTRL
+  return released_at, held_after
+
+
+def test_map_overstates_turn_releases_when_model_straightens():
+  released_at, _held = _drive_map_real(True)
+  assert released_at is not None and released_at <= 0.3
+
+
+def test_map_overstates_turn_holds_when_model_stays_straight():
+  _released, held = _drive_map_real(False)
+  assert held
+
+
 def test_curve_crossing_guard_speed_stays_assisted():
   profile = _arc_route(18.0, 45.0, lead=30.0, tail=20.0)
   feature = profile.features[0]

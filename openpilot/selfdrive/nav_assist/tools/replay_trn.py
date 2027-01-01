@@ -7,7 +7,8 @@ windows.json is a list of objects:
   {"name": "exit", "route": "segment-id", "start": 12.0, "end": 18.5, "diag": false, "torque": false}
 
 start/end are logMonoTime seconds, or nanoseconds when the value is above 1e12.
-A wall time is an ISO-8601 string, converted with gpsLocationExternal.unixTimestampMillis.
+A wall time is an ISO-8601 string, converted with gpsLocationExternal.unixTimestampMillis,
+or gpsLocation.unixTimestampMillis when the external fix is absent.
 The route string only selects files under NAV_REPLAY_DIR.
 
 Needs the same packages openpilot.tools.lib.logreader imports: pycapnp, tqdm, zstandard.
@@ -106,20 +107,6 @@ def _rlogs(root: Path, route: str) -> list[Path]:
   return sorted(hits)
 
 
-def _torque_bits(controls) -> str:
-  try:
-    state = controls.lateralControlState
-    which = state.which()
-    block = getattr(state, which)
-    parts = []
-    for field in ('p', 'i', 'f', 'error'):
-      if hasattr(block, field):
-        parts.append(f'{field}={float(getattr(block, field)):.3f}')
-    return ' '.join(parts) if parts else 'torque=absent'
-  except Exception:
-    return 'torque=absent'
-
-
 def _feature_dpsi(assist) -> float:
   profile = assist._route.profile
   if not getattr(profile, 'ready', False):
@@ -131,13 +118,34 @@ def _feature_dpsi(assist) -> float:
   return abs(math.degrees(float(feature[3])))
 
 
-def _feature_start(assist):
+def _feature_bounds(assist):
   profile = assist._route.profile
   if not getattr(profile, 'ready', False):
-    return None
+    return None, None
   from openpilot.selfdrive.nav_assist.turn.assist import _next_feature
   feature = _next_feature(profile, assist._est.s_est)
-  return None if feature is None else float(feature[0])
+  if feature is None:
+    return None, None
+  return float(feature[0]), float(feature[1])
+
+
+def _torque_fields(controls):
+  try:
+    state = controls.lateralControlState
+    block = getattr(state, state.which())
+    return tuple(float(getattr(block, field)) if hasattr(block, field) else None for field in ('p', 'i', 'f', 'error'))
+  except Exception:
+    return (None, None, None, None)
+
+
+def _wall_unix(msg, which):
+  try:
+    unix_ms = int(getattr(getattr(msg, which), 'unixTimestampMillis', 0) or 0)
+  except (TypeError, ValueError, AttributeError):
+    return None
+  if unix_ms <= 0:
+    return None
+  return unix_ms / 1000.0
 
 
 def _replay_window(paths, window, assist_cls, vm_from_cp, path_steer_cls):
@@ -162,19 +170,29 @@ def _replay_window(paths, window, assist_cls, vm_from_cp, path_steer_cls):
   engaged = False
   dpsi = 0.0
   release_delay = None
+  release_open = False
   straight_since = None
-  last_torque = 'torque=absent'
-  diag = None
+  prev_abs_kin = None
+  last_stamp = None
+  samples = []
+  next_sample = None
+  saw_external_wall = False
+  controls = None
   frames = 0
   for path in paths:
     for msg in LogReader(str(path)):
       mono = msg.logMonoTime * 1e-9
       which = msg.which()
       if which == 'gpsLocationExternal':
-        unix_ms = int(getattr(msg.gpsLocationExternal, 'unixTimestampMillis', 0) or 0)
-        if unix_ms > 0:
-          wall_offset = unix_ms / 1000.0 - mono
+        unix_s = _wall_unix(msg, 'gpsLocationExternal')
+        if unix_s is not None:
+          wall_offset = unix_s - mono
+          saw_external_wall = True
         sm.put('gpsLocationExternal', msg.gpsLocationExternal, msg.logMonoTime)
+      elif which == 'gpsLocation':
+        unix_s = _wall_unix(msg, 'gpsLocation')
+        if unix_s is not None and not saw_external_wall:
+          wall_offset = unix_s - mono
       stamp = mono
       if kind_s == 'wall' and wall_offset is not None:
         stamp = mono + wall_offset
@@ -189,7 +207,7 @@ def _replay_window(paths, window, assist_cls, vm_from_cp, path_steer_cls):
         active = bool(msg.carControl.latActive)
       elif which == 'controlsState':
         curvature = float(msg.controlsState.curvature)
-        last_torque = _torque_bits(msg.controlsState)
+        controls = msg.controlsState
         sm.put('controlsState', msg.controlsState, msg.logMonoTime)
       elif which == 'modelV2':
         model = msg.modelV2
@@ -217,51 +235,85 @@ def _replay_window(paths, window, assist_cls, vm_from_cp, path_steer_cls):
       if stamp > end:
         break
       k_out = float(assist.update(k_in, cs, sm, curvature, vm, lp, lat_delay, active))
+      abs_kin = abs(k_in)
+      crossed_straight = prev_abs_kin is not None and prev_abs_kin > 0.005 and abs_kin <= 0.005
+      prev_abs_kin = abs_kin
       if stamp < start:
         continue
       frames += 1
+      last_stamp = stamp
       max_delta = max(max_delta, abs(k_out - k_in))
       if assist.debug.mode == 'assist' and abs(k_out - k_in) > 1e-4:
         engaged = True
       dpsi = max(dpsi, _feature_dpsi(assist))
-      if abs(k_in) <= 0.005:
-        if straight_since is None:
-          straight_since = stamp
-        if release_delay is None and abs(k_out - k_in) <= 1e-3:
-          release_delay = max(0.0, stamp - straight_since)
-      else:
-        straight_since = None
-      if window.get('diag'):
-        diag = (
-          float(assist.debug.s_est),
-          float(assist.debug.xtrack),
-          _feature_start(assist),
-          bool(assist._est.available),
-        )
+      if crossed_straight:
+        straight_since = stamp
+        release_open = True
+      if release_open and straight_since is not None and abs(k_out - k_in) <= 1e-3:
+        delay = max(0.0, stamp - straight_since)
+        release_delay = delay if release_delay is None else max(release_delay, delay)
+        release_open = False
+      if window.get('diag') or window.get('torque'):
+        if next_sample is None:
+          next_sample = stamp
+        if stamp + 1e-9 >= next_sample:
+          start_f, end_f = _feature_bounds(assist)
+          samples.append({
+            't': stamp - start,
+            'k_in': k_in,
+            'k_out': k_out,
+            's_est': float(assist.debug.s_est),
+            'xtrack': float(assist.debug.xtrack),
+            'feature_start': start_f,
+            'feature_end': end_f,
+            'available': bool(assist._est.available),
+            'torque': _torque_fields(controls) if controls is not None else (None, None, None, None),
+          })
+          next_sample += 0.1
+  if release_open and straight_since is not None and last_stamp is not None:
+    open_delay = max(0.0, last_stamp - straight_since)
+    if release_delay is None or open_delay >= release_delay:
+      release_delay = open_delay
+      release_open = True
+    else:
+      release_open = False
   return {
     'frames': frames,
     'max_delta': max_delta,
     'engaged': engaged,
     'dpsi': dpsi,
     'release_delay': release_delay,
-    'diag': diag,
-    'torque': last_torque,
+    'release_open': release_open,
+    'samples': samples,
   }
 
 
+def _fmt_opt(value, spec):
+  return 'none' if value is None else format(value, spec)
+
+
 def _print_result(label, window, result):
-  delay = 'none' if result['release_delay'] is None else f"{result['release_delay']:.3f}"
-  line = (
+  if result['release_delay'] is None:
+    delay = 'none'
+  elif result.get('release_open'):
+    delay = f">{result['release_delay']:.2f}"
+  else:
+    delay = f"{result['release_delay']:.3f}"
+  print(
     f"{window['name']} {label} max_dk={result['max_delta']:.4f} "
     f"engaged={'y' if result['engaged'] else 'n'} dpsi={result['dpsi']:.1f} release_s={delay}"
   )
-  if window.get('diag') and result['diag'] is not None:
-    s_est, xtrack, start, available = result['diag']
-    start_s = 'none' if start is None else f'{start:.1f}'
-    line += f" s_est={s_est:.1f} xtrack={xtrack:.2f} feature_start={start_s} available={'y' if available else 'n'}"
-  if window.get('torque'):
-    line += f" {result['torque']}"
-  print(line)
+  if not (window.get('diag') or window.get('torque')):
+    return
+  for row in result['samples']:
+    p, i, f, err = row['torque']
+    print(
+      f"{window['name']} {label} t={row['t']:.2f} k_in={row['k_in']:.4f} k_out={row['k_out']:.4f} "
+      f"s_est={row['s_est']:.1f} xtrack={row['xtrack']:.2f} "
+      f"feature_start={_fmt_opt(row['feature_start'], '.1f')} feature_end={_fmt_opt(row['feature_end'], '.1f')} "
+      f"available={'y' if row['available'] else 'n'} "
+      f"p={_fmt_opt(p, '.3f')} i={_fmt_opt(i, '.3f')} f={_fmt_opt(f, '.3f')} error={_fmt_opt(err, '.3f')}"
+    )
 
 
 def main() -> int:
