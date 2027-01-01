@@ -1,10 +1,10 @@
-# Çö´ëÂ÷ Àú¼Ó Engage ? ½ÇÁ¦ Å¬·¡½º
+# í˜„ëŒ€ì°¨ ì €ì† Engage ? ì‹¤ì œ í´ëž˜ìŠ¤
 
-## ±âÁØ
+## ê¸°ì¤€
 
-- `opendbc_repo/opendbc/car/hyundai/carstate.py`ÀÇ `CarState`
-- `openpilot/selfdrive/selfdrived/selfdrived.py`ÀÇ `SelfdriveD`
-- º°µµ fault-gate Å¬·¡½º, `ICarStateProvider`, `IEventEvaluator`, `SafetySnapshot`Àº ¾øÀ½
+- `opendbc_repo/opendbc/car/hyundai/carstate.py`ì˜ `CarState`
+- `openpilot/selfdrive/selfdrived/selfdrived.py`ì˜ `SelfdriveD`
+- ë³„ë„ fault-gate í´ëž˜ìŠ¤, `ICarStateProvider`, `IEventEvaluator`, `SafetySnapshot`ì€ ì—†ìŒ
 
 ## Class Diagram (Mermaid)
 
@@ -38,13 +38,13 @@ classDiagram
   SelfdriveD --> EventName : emits
 ```
 
-## °¡µå
+## ê°€ë“œ
 
-- Hyundai + `SlowSpeedEngage` + `vEgo < 8.33` + fault°¡ `interruptRateCan2`¸¸ ÀÖÀ» ¶§
-- `hyundai_controls_blocked_frames`°¡ 0.7ÃÊ ¹Ì¸¸ÀÌ¸é Ä«¿îÅÍ¸¦ ¿Ã¸®Áö ¾ÊÀ½
-- safety mismatch¿Í `safetyRxChecksInvalid`´Â ±×´ë·Î `controlsMismatch`
+- Hyundai + `SlowSpeedEngage` + `vEgo < 8.33` + faultê°€ `interruptRateCan2`ë§Œ ìžˆì„ ë•Œ
+- `hyundai_controls_blocked_frames`ê°€ 0.7ì´ˆ ë¯¸ë§Œì´ë©´ ì¹´ìš´í„°ë¥¼ ì˜¬ë¦¬ì§€ ì•ŠìŒ
+- safety mismatchì™€ `safetyRxChecksInvalid`ëŠ” ê·¸ëŒ€ë¡œ `controlsMismatch`
 
-## ¾ðÁ¦ º¸³ª
+## ì–¸ì œ ë³´ë‚˜
 
-- `controlsMismatch`°¡ ¾î¶² ÇÊµå¿¡¼­ ³ª´ÂÁö º¼ ¶§
-- ´ÙÀÌ¾î±×·¥ ÀÌ¸§ÀÌ ÄÚµå Å¬·¡½º¿Í °°ÀºÁö È®ÀÎÇÒ ¶§
+- `controlsMismatch`ê°€ ì–´ë–¤ í•„ë“œì—ì„œ ë‚˜ëŠ”ì§€ ë³¼ ë•Œ
+- ë‹¤ì´ì–´ê·¸ëž¨ ì´ë¦„ì´ ì½”ë“œ í´ëž˜ìŠ¤ì™€ ê°™ì€ì§€ í™•ì¸í•  ë•Œ

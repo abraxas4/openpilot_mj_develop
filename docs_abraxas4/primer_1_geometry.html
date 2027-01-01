@@ -84,7 +84,7 @@
 </pre>
   </div>
   <div class="example">
-    <strong>openpilot 적용:</strong> <code>liveCalibration.rpyCalib[1]</code> = Pitch값.<br>
+    <strong>openpilot 적용:</strong> <code>extrinsicsCalibration.rpyCalib[1]</code> = Pitch값.<br>
     카메라가 위를 향해 달렸다면 Pitch 보정 필요. calibrationd가 자동 측정합니다.
   </div>
 </div>
@@ -102,7 +102,7 @@
 </pre>
   </div>
   <div class="example">
-    <strong>openpilot 적용:</strong> <code>liveParameters</code>가 도로의 Roll을 추정해<br>
+    <strong>openpilot 적용:</strong> <code>vehicleParameters</code>가 도로의 Roll을 추정해<br>
     조향 제어 시 좌우 편차를 보정합니다.
   </div>
 </div>
@@ -140,7 +140,7 @@ typedef struct {
 } EulerAngle;
   </pre>
   <div class="example">
-    <strong>openpilot 적용:</strong> <code>liveCalibration.rpyCalib = [roll, pitch, yaw]</code><br>
+    <strong>openpilot 적용:</strong> <code>extrinsicsCalibration.rpyCalib = [roll, pitch, yaw]</code><br>
     이 3개 숫자로 "카메라가 얼마나 삐뚤게 달렸는지" 표현합니다.
   </div>
 </div>
@@ -191,7 +191,7 @@ typedef struct {
     <strong>openpilot 적용:</strong><br>
     <code>tfm</code> = 도로 카메라용 3×3 변환 행렬<br>
     <code>big_tfm</code> = 광각 카메라용 3×3 변환 행렬<br>
-    이 행렬은 <code>liveCalibration</code>의 Roll/Pitch/Yaw값에서 계산됩니다.<br>
+    이 행렬은 <code>extrinsicsCalibration</code>의 Roll/Pitch/Yaw값에서 계산됩니다.<br>
     → GPU에서 1920×1088 이미지를 128×256으로 warp하여 신경망에 입력합니다.
   </div>
 </div>
@@ -261,7 +261,7 @@ typedef struct {
     <strong>openpilot 적용 (calibrationd.py):</strong><br>
     주행 중 카메라 영상을 분석해 Roll/Pitch/Yaw를 자동 추정.<br>
     고속도로 직선 구간 5분 이상 주행하면 "Calibrated" 상태가 됩니다.<br>
-    결과: <code>liveCalibration.rpyCalib = [0.001, -0.012, 0.003]</code> (라디안)
+    결과: <code>extrinsicsCalibration.rpyCalib = [0.001, -0.012, 0.003]</code> (라디안)
   </div>
 </div>
 

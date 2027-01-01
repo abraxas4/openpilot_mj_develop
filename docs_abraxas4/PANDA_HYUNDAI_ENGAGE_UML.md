@@ -1,9 +1,9 @@
-# Çö´ëÂ÷ Àú¼Ó Engage/Always Lateral On ÀÌ½´ ±³À° ¹®¼­
+# í˜„ëŒ€ì°¨ ì €ì† Engage/Always Lateral On ì´ìŠˆ êµìœ¡ ë¬¸ì„œ
 
 ## Diagram Type
 
-- Mermaid `flowchart` ±â¹İ Layered Data Flow Diagram
-- ¸ñÀû: ·±Å¸ÀÓ µ¥ÀÌÅÍ°¡ ¾îµğ¼­ »ı¼ºµÇ°í ¾î¶² ÆÇ´Ü °æ·Î¸¦ °ÅÃÄ ÀÌº¥Æ®·Î ÀÌ¾îÁö´ÂÁö ¼³¸í
+- Mermaid `flowchart` ê¸°ë°˜ Layered Data Flow Diagram
+- ëª©ì : ëŸ°íƒ€ì„ ë°ì´í„°ê°€ ì–´ë””ì„œ ìƒì„±ë˜ê³  ì–´ë–¤ íŒë‹¨ ê²½ë¡œë¥¼ ê±°ì³ ì´ë²¤íŠ¸ë¡œ ì´ì–´ì§€ëŠ”ì§€ ì„¤ëª…
 
 ## Layered Data Flow Diagram (Mermaid)
 
@@ -25,7 +25,7 @@ flowchart TB
   subgraph L3
     direction LR
     SD["Layer3 SelfdriveD<br/>mismatch_counter<br/>slow_speed_engage"]
-    HG["Layer3 SelfdriveD ³»ºÎ °¡µå<br/>º°µµ Å¬·¡½º ¾øÀ½<br/>interruptRateCan2 ´Üµ¶"]
+    HG["Layer3 SelfdriveD ë‚´ë¶€ ê°€ë“œ<br/>ë³„ë„ í´ë˜ìŠ¤ ì—†ìŒ<br/>interruptRateCan2 ë‹¨ë…"]
     EV["Layer3 OnroadEvents<br/>pedalPressed<br/>controlsMismatch<br/>steerOverride"]
     SD --> HG
     HG --> EV
@@ -44,52 +44,52 @@ flowchart TB
   CS --> SD
   EV --> CT
 
-  N1["ÇÙ½É ÆÇ´Ü<br/>safety mismatch or rx invalid or mismatch counter"]
-  N2["Çö´ë Àú¼Ó °¡µå<br/>interruptRateCan2 ´Üµ¶ fault¸é<br/>mismatch_counter ´©Àû Æ®¸®°Å ¾ïÁ¦"]
+  N1["í•µì‹¬ íŒë‹¨<br/>safety mismatch or rx invalid or mismatch counter"]
+  N2["í˜„ëŒ€ ì €ì† ê°€ë“œ<br/>interruptRateCan2 ë‹¨ë… faultë©´<br/>mismatch_counter ëˆ„ì  íŠ¸ë¦¬ê±° ì–µì œ"]
   SD -.-> N1
   HG -.-> N2
 ```
 
-## panda¶õ ¹«¾ùÀÎ°¡
+## pandaë€ ë¬´ì—‡ì¸ê°€
 
-`panda`´Â openpilotÀÇ Â÷·® ÀÎÅÍÆäÀÌ½º ÇÏµå¿ş¾î/Æß¿ş¾î °èÃşÀÔ´Ï´Ù.
+`panda`ëŠ” openpilotì˜ ì°¨ëŸ‰ ì¸í„°í˜ì´ìŠ¤ í•˜ë“œì›¨ì–´/íŒì›¨ì–´ ê³„ì¸µì…ë‹ˆë‹¤.
 
-- Â÷·® CAN ¹ö½º¸¦ ÀĞ°í/¾²±â ÇÏ´Â ¾ÈÀü °æ°è ÀåÄ¡ÀÔ´Ï´Ù.
-- ¾î¶² Á¦¾î¸¦ Çã¿ëÇÒÁö(`controlsAllowed`)¿Í ¾î¶² ¾ÈÀü ¸ğµå¸¦ »ç¿ëÇÒÁö(`safetyModel`, `safetyParam`)¸¦ °­Á¦ÇÕ´Ï´Ù.
-- openpilot ÇÁ·Î¼¼½º´Â `pandaStates`¸¦ ÅëÇØ ÇöÀç ¾ÈÀü »óÅÂ¸¦ °üÃøÇÏ°í, ºÒÀÏÄ¡ ½Ã `controlsMismatch`¸¦ ¹ß»ı½ÃÅµ´Ï´Ù.
+- ì°¨ëŸ‰ CAN ë²„ìŠ¤ë¥¼ ì½ê³ /ì“°ê¸° í•˜ëŠ” ì•ˆì „ ê²½ê³„ ì¥ì¹˜ì…ë‹ˆë‹¤.
+- ì–´ë–¤ ì œì–´ë¥¼ í—ˆìš©í• ì§€(`controlsAllowed`)ì™€ ì–´ë–¤ ì•ˆì „ ëª¨ë“œë¥¼ ì‚¬ìš©í• ì§€(`safetyModel`, `safetyParam`)ë¥¼ ê°•ì œí•©ë‹ˆë‹¤.
+- openpilot í”„ë¡œì„¸ìŠ¤ëŠ” `pandaStates`ë¥¼ í†µí•´ í˜„ì¬ ì•ˆì „ ìƒíƒœë¥¼ ê´€ì¸¡í•˜ê³ , ë¶ˆì¼ì¹˜ ì‹œ `controlsMismatch`ë¥¼ ë°œìƒì‹œí‚µë‹ˆë‹¤.
 
-½±°Ô ¸»ÇØ, `panda`´Â "Â÷·® Á¦¾î°¡ ¾ÈÀü Á¤Ã¥ ¾È¿¡¼­¸¸ ³ª°¡µµ·Ï ¸·¾ÆÁÖ´Â °ÔÀÌÆ®"ÀÔ´Ï´Ù.
+ì‰½ê²Œ ë§í•´, `panda`ëŠ” "ì°¨ëŸ‰ ì œì–´ê°€ ì•ˆì „ ì •ì±… ì•ˆì—ì„œë§Œ ë‚˜ê°€ë„ë¡ ë§‰ì•„ì£¼ëŠ” ê²Œì´íŠ¸"ì…ë‹ˆë‹¤.
 
-## ÀÌ¹ø ÀÌ½´¿Í ¿¬°áÇØ¼­ º¸±â
+## ì´ë²ˆ ì´ìŠˆì™€ ì—°ê²°í•´ì„œ ë³´ê¸°
 
-ÀÌ½´ ¸ñÇ¥:
+ì´ìŠˆ ëª©í‘œ:
 
-- Çö´ëÂ÷ÀÇ ¿ø·¡ ±â´ÉÀÎ Àú¼Ó(¾à 30km/h ¹Ì¸¸) engage Æ¯¼º°ú always lateral on »ç¿ë¼ºÀ» À¯Áö
-- µ¿½Ã¿¡ ¾ÈÀü °æ°è¸¦ ±úÁö ¾Ê±â
+- í˜„ëŒ€ì°¨ì˜ ì›ë˜ ê¸°ëŠ¥ì¸ ì €ì†(ì•½ 30km/h ë¯¸ë§Œ) engage íŠ¹ì„±ê³¼ always lateral on ì‚¬ìš©ì„±ì„ ìœ ì§€
+- ë™ì‹œì— ì•ˆì „ ê²½ê³„ë¥¼ ê¹¨ì§€ ì•Šê¸°
 
-°üÂûµÈ ·Î±× ÆĞÅÏ:
+ê´€ì°°ëœ ë¡œê·¸ íŒ¨í„´:
 
-- `safetyModel/safetyParam/alternativeExperience`´Â ±â´ë°ª°ú ÀÏÄ¡
+- `safetyModel/safetyParam/alternativeExperience`ëŠ” ê¸°ëŒ€ê°’ê³¼ ì¼ì¹˜
 - `safetyRxChecksInvalid=False`
-- `controlsAllowed=False` »óÅÂ°¡ À¯ÁöµÇ¸ç `faults=['interruptRateCan2']`°¡ ¹İº¹
-- °á°úÀûÀ¸·Î `mismatch_counter`°¡ ÇÑ°è¿¡ µµ´ŞÇÏ¸ç `controlsMismatch`°¡ ¹ß»ı
+- `controlsAllowed=False` ìƒíƒœê°€ ìœ ì§€ë˜ë©° `faults=['interruptRateCan2']`ê°€ ë°˜ë³µ
+- ê²°ê³¼ì ìœ¼ë¡œ `mismatch_counter`ê°€ í•œê³„ì— ë„ë‹¬í•˜ë©° `controlsMismatch`ê°€ ë°œìƒ
 
-Àû¿ëÇÑ °¡µåÀÇ ÀÇ¹Ì:
+ì ìš©í•œ ê°€ë“œì˜ ì˜ë¯¸:
 
-- ÄÚµå À§Ä¡: `openpilot/selfdrive/selfdrived/selfdrived.py`ÀÇ `SelfdriveD`
-- Hyundai + `SlowSpeedEngage` + 8.33 m/s ¹Ì¸¸ + `interruptRateCan2` ´Üµ¶ faultÀÏ ¶§
-  - 0.7ÃÊ µ¿¾È `mismatch_counter` ´©ÀûÀ» ¸·À½
-  - ±× »çÀÌ Ä«¿îÅÍ ±â¹İ `controlsMismatch`µµ ¸·À½
-- Hyundai + `SlowSpeedEngage`ÀÌ¸é Ä«¿îÅÍ ÇÑµµ´Â 400, ¾Æ´Ï¸é 200
-- ´Ü, ÁøÂ¥ ¾ÈÀü ºÒÀÏÄ¡(`safety mismatch`)³ª `safetyRxChecksInvalid`´Â ±×´ë·Î Áï½Ã °¨Áö
+- ì½”ë“œ ìœ„ì¹˜: `openpilot/selfdrive/selfdrived/selfdrived.py`ì˜ `SelfdriveD`
+- Hyundai + `SlowSpeedEngage` + 8.33 m/s ë¯¸ë§Œ + `interruptRateCan2` ë‹¨ë… faultì¼ ë•Œ
+  - 0.7ì´ˆ ë™ì•ˆ `mismatch_counter` ëˆ„ì ì„ ë§‰ìŒ
+  - ê·¸ ì‚¬ì´ ì¹´ìš´í„° ê¸°ë°˜ `controlsMismatch`ë„ ë§‰ìŒ
+- Hyundai + `SlowSpeedEngage`ì´ë©´ ì¹´ìš´í„° í•œë„ëŠ” 400, ì•„ë‹ˆë©´ 200
+- ë‹¨, ì§„ì§œ ì•ˆì „ ë¶ˆì¼ì¹˜(`safety mismatch`)ë‚˜ `safetyRxChecksInvalid`ëŠ” ê·¸ëŒ€ë¡œ ì¦‰ì‹œ ê°ì§€
 
-Áï, ÀÌ¹ø ¼öÁ¤Àº "¾ÈÀü ·ÎÁ÷ ÇØÁ¦"°¡ ¾Æ´Ï¶ó "Æ¯Á¤ ³ëÀÌÁî/°æ°è Á¶°Ç ¿ÀÅ½ ¾ïÁ¦"ÀÔ´Ï´Ù.
+ì¦‰, ì´ë²ˆ ìˆ˜ì •ì€ "ì•ˆì „ ë¡œì§ í•´ì œ"ê°€ ì•„ë‹ˆë¼ "íŠ¹ì • ë…¸ì´ì¦ˆ/ê²½ê³„ ì¡°ê±´ ì˜¤íƒ ì–µì œ"ì…ë‹ˆë‹¤.
 
-## À¯Áöº¸¼ö Ã¼Å©Æ÷ÀÎÆ®
+## ìœ ì§€ë³´ìˆ˜ ì²´í¬í¬ì¸íŠ¸
 
-- »õ Â÷·®/ÇÏ³×½º¿¡¼­ `faults` Á¶ÇÕÀÌ ´Ş¶óÁú ¼ö ÀÖÀ¸¹Ç·Î, ´Üµ¶ fault Á¶°ÇÀº ·Î±×·Î Àç°ËÁõ ÇÊ¿ä
-- `controlsMismatch`°¡ ´Ù½Ã ¶ß¸é ¾Æ·¡ ¼ø¼­·Î È®ÀÎ
-  - `safetyModel/safetyParam/alternativeExperience` ÀÏÄ¡ ¿©ºÎ
-  - `safetyRxChecksInvalid` ¿©ºÎ
-  - `faults` ÆĞÅÏÀÌ ´Üµ¶ÀÎÁö º¹ÇÕÀÎÁö
-- º¹ÇÕ fault ¶Ç´Â rx invalid°¡ º¸ÀÌ¸é °¡µå¸¦ ³ĞÈ÷Áö ¸»°í ¿øÀÎ(¹è¼±, ÇÏµå¿ş¾î, ¹ö½º Ç°Áú)À» ¿ì¼± Á¶»ç
+- ìƒˆ ì°¨ëŸ‰/í•˜ë„¤ìŠ¤ì—ì„œ `faults` ì¡°í•©ì´ ë‹¬ë¼ì§ˆ ìˆ˜ ìˆìœ¼ë¯€ë¡œ, ë‹¨ë… fault ì¡°ê±´ì€ ë¡œê·¸ë¡œ ì¬ê²€ì¦ í•„ìš”
+- `controlsMismatch`ê°€ ë‹¤ì‹œ ëœ¨ë©´ ì•„ë˜ ìˆœì„œë¡œ í™•ì¸
+  - `safetyModel/safetyParam/alternativeExperience` ì¼ì¹˜ ì—¬ë¶€
+  - `safetyRxChecksInvalid` ì—¬ë¶€
+  - `faults` íŒ¨í„´ì´ ë‹¨ë…ì¸ì§€ ë³µí•©ì¸ì§€
+- ë³µí•© fault ë˜ëŠ” rx invalidê°€ ë³´ì´ë©´ ê°€ë“œë¥¼ ë„“íˆì§€ ë§ê³  ì›ì¸(ë°°ì„ , í•˜ë“œì›¨ì–´, ë²„ìŠ¤ í’ˆì§ˆ)ì„ ìš°ì„  ì¡°ì‚¬

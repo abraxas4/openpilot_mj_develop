@@ -218,14 +218,14 @@
         <td><code>(3, 3)</code></td>
         <td>float32</td>
         <td>도로 카메라 perspective transform 행렬</td>
-        <td>liveCalibration (pitch/yaw/roll)</td>
+        <td>extrinsicsCalibration (pitch/yaw/roll)</td>
       </tr>
       <tr>
         <td><code>big_tfm</code></td>
         <td><code>(3, 3)</code></td>
         <td>float32</td>
         <td>광각 카메라 perspective transform 행렬</td>
-        <td>liveCalibration</td>
+        <td>extrinsicsCalibration</td>
       </tr>
     </table>
   </div>
@@ -495,7 +495,7 @@ feat_q[<span class="s">'features_buffer'</span>] = rolling_window(npy[<span clas
         <tr><td>패킷 포맷</td><td>PKT7 (compute), PKT4 (register write)</td></tr>
         <tr><td>스레드 모드</td><td>THREAD64</td></tr>
         <tr><td>모델 실행 주파수</td><td>20 Hz (50ms/프레임)</td></tr>
-        <tr><td>카메라 → 모델 프레임 비율</td><td>frame_skip=4 (카메라 80Hz → 모델 20Hz)</td></tr>
+        <tr><td>카메라 → 모델 프레임 비율</td><td>1:1 (카메라 20Hz → 모델 20Hz)</td></tr>
       </table>
     </div>
   </div>
@@ -571,7 +571,7 @@ img_buf = img_buf[1:].cat(new_frame, dim=0)  <span class="c"># (5,6,128,256)</sp
   ├─ lead          (3개 앞차, 6 timestep) ──▶  radarState 보완
   ├─ meta          (brake/disengage 확률) ──▶  selfdrived 안전 판단
   ├─ desire_state  (8 클래스)              ──▶  차선변경 의도
-  ├─ pose          (6-DOF)                ──▶  liveCalibration 업데이트
+  ├─ pose          (6-DOF)                ──▶  extrinsicsCalibration 업데이트
   └─ hidden_state  (512)                  ──▶  다음 프레임 입력으로 피드백
 </pre>
   </div>
