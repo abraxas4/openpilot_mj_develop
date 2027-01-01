@@ -8,7 +8,9 @@ import numpy as np
 
 from openpilot.common.realtime import DT_CTRL
 from openpilot.selfdrive.nav_assist.tests.nta_fixtures import _MapSM, _VM, _assist_on_corner
-from openpilot.selfdrive.nav_assist.turn.assist import RouteCurvatureProfile
+from openpilot.selfdrive.nav_assist.turn.assist import (
+  RouteCurvatureProfile, VISION_GAIN, _VISION_KPH, _VISION_MARGIN,
+)
 from openpilot.selfdrive.nav_assist.ui.panel import maneuver_arrow_flip, maneuver_arrow_shape
 
 
@@ -636,6 +638,142 @@ def test_three_segment_left_torque_keeps_later_segments():
 def test_three_segment_straight_model_adds_nothing():
   counts, _segs = _drive_three('straight')
   assert counts == [0, 0, 0], f'assisted {counts}'
+
+
+def _vision_margin(speed_kph):
+  return float(np.interp(speed_kph, _VISION_KPH, _VISION_MARGIN))
+
+
+def _drive_map_ahead(speed, gap, k_straight):
+  # Map corner, then the camera turn `gap` metres later. Local metres only.
+  lead = 40.0
+  map_profile = _arc_route(16.0, 90.0, lead=lead, tail=30.0)
+  real = _arc_route(16.0, 90.0, lead=lead + gap, tail=30.0)
+  feature = map_profile.features[0]
+  assist, _ = _assist_on_corner()
+  v = speed / 3.6
+  x = float(real.x[0])
+  y = float(real.y[0])
+  bearing = math.degrees(math.atan2(real.x[1] - real.x[0], real.y[1] - real.y[0])) % 360.0
+  kappa = 0.0
+  real_start = float(real.features[0][0])
+  straight_extra = 0.0
+  oppose_extra = 0.0
+  cap_over = -1e9
+  saw_turn = False
+  margin = _vision_margin(speed)
+  for _ in range(int(18.0 / DT_CTRL)):
+    s_real, _ = real.project((x, y), 0.0, float(real.s[-1]))
+    s_map, _ = map_profile.project((x, y), 0.0, float(map_profile.s[-1]))
+    _place(assist, map_profile, s_map)
+    assist._est.dr_since_fix = 0.0
+    assist._heading_deg = bearing
+    assist._heading_valid = True
+    if s_real < real_start - 0.5:
+      k_in = k_straight
+    else:
+      k_in = max(float(real.kappa_at(s_real)), 0.0)
+    cmd = assist.update(k_in, _cs(speed), _MapSM(distance=max(-2.0, feature[0] - s_map), modifier='right'),
+                        kappa, _VM(), _lp(), 0.2, True)
+    extra = cmd - k_in
+    lag = 0.0
+    if assist._psi_entry is not None:
+      lag = math.degrees(map_profile.psi_at(s_map) - assist._psi_entry - assist._psi_ego)
+    if k_straight == 0.0 and s_map >= feature[0] and s_real < real_start and lag < 10.0:
+      straight_extra = max(straight_extra, extra)
+    if k_in < 0.0 and s_real < real_start:
+      oppose_extra = max(oppose_extra, extra)
+    if k_in >= 0.03:
+      saw_turn = True
+      cap_over = max(cap_over, cmd - (VISION_GAIN * k_in + margin))
+    kappa += (cmd - kappa) * (DT_CTRL / 0.3)
+    bearing = (bearing + math.degrees(v * kappa * DT_CTRL)) % 360.0
+    x += v * math.sin(math.radians(bearing)) * DT_CTRL
+    y += v * math.cos(math.radians(bearing)) * DT_CTRL
+    if s_real > float(real.features[0][1]) + 4.0:
+      break
+  return straight_extra, oppose_extra, cap_over, saw_turn
+
+
+def test_map_corner_ahead_of_vision_stays_within_camera():
+  margin_22 = _vision_margin(22.0)
+  for speed in (22.0, 25.0):
+    for gap in (12.0, 20.0):
+      straight_extra, _oppose, cap_over, saw = _drive_map_ahead(speed, gap, 0.0)
+      assert straight_extra <= margin_22 + 1e-4, f'speed {speed} gap {gap} straight extra {straight_extra}'
+      assert saw and cap_over <= 1e-6, f'speed {speed} gap {gap} cap over {cap_over} saw {saw}'
+      _straight, oppose_extra, _cap, _saw = _drive_map_ahead(speed, gap, -0.02)
+      assert oppose_extra <= 1e-6, f'speed {speed} gap {gap} oppose extra {oppose_extra}'
+
+
+def test_vision_opposing_sign_adds_nothing():
+  profile = _arc_route(18.0, 50.0, lead=40.0, tail=24.0)
+  feature = profile.features[0]
+  for speed, k_in in ((22.0, -0.01), (25.0, -0.02), (32.0, -0.01)):
+    assist, _ = _assist_on_corner()
+    s = feature[0] - 4.0
+    peak = 0.0
+    for _ in range(40):
+      _place(assist, profile, s)
+      out = assist.update(k_in, _cs(speed), _MapSM(distance=4.0, modifier='right'),
+                          k_in, _VM(), _lp(), 0.2, True)
+      peak = max(peak, out - k_in)
+      s += (speed / 3.6) * DT_CTRL
+    assert peak <= 1e-6, f'speed {speed} extra {peak}'
+
+
+def test_heading_already_turned_adds_nothing():
+  profile = _arc_route(16.0, 90.0, lead=40.0, tail=24.0)
+  feature = profile.features[0]
+  assist, _ = _assist_on_corner()
+  s = feature[0] + 1.0
+  end_deg = math.degrees(profile.psi_at(feature[1]))
+  peak = 0.0
+  for _ in range(30):
+    _place(assist, profile, s)
+    # GPS heading has already finished the corner: remaining heading is 1 deg.
+    assist._heading_deg = end_deg - 1.0
+    assist._heading_valid = True
+    out = assist.update(0.04, _cs(22.0), _MapSM(distance=2.0, modifier='right'),
+                        0.0, _VM(), _lp(), 0.2, True)
+    peak = max(peak, out - 0.04)
+  remaining = math.degrees(profile.psi_at(feature[1]) - assist._psi_entry - assist._psi_ego)
+  assert remaining <= 2.0, f'remaining {remaining}'
+  assert peak <= 1e-6, f'extra {peak}'
+
+
+def _blind_lead(radius, speed):
+  profile = _arc_route(radius, 90.0)
+  feature = profile.features[0]
+  assist, _ = _assist_on_corner()
+  v = speed / 3.6
+  s = float(profile.s[0])
+  early = 0.0
+  lead_lag = None
+  while s <= feature[1]:
+    _place(assist, profile, s)
+    assist._est.dr_since_fix = 0.0
+    out = assist.update(0.0, _cs(speed), _MapSM(distance=max(-2.0, feature[0] - s), modifier='right'),
+                        0.0, _VM(), _lp(), 0.2, True)
+    lag = 0.0
+    if assist._psi_entry is not None:
+      lag = math.degrees(profile.psi_at(s) - assist._psi_entry - assist._psi_ego)
+    if lag < 10.0:
+      early = max(early, out)
+    if lead_lag is None and out > _vision_margin(speed) + 0.005:
+      lead_lag = lag
+    s += v * DT_CTRL
+  return early, lead_lag
+
+
+def test_blind_corner_map_leads_after_heading_lag():
+  turned_7 = _drive_arc(_arc_route(7.0, 90.0), 14.0, 18.0)
+  turned_14 = _drive_arc(_arc_route(14.0, 90.0), 20.0, 22.0)
+  assert turned_7 >= 87.0, f'7 m at 14 km/h turned {turned_7:.1f}'
+  assert turned_14 >= 82.0, f'14 m at 20 km/h turned {turned_14:.1f}'
+  early, lead_lag = _blind_lead(14.0, 20.0)
+  assert early <= _vision_margin(20.0) + 1e-3, f'early lead {early}'
+  assert lead_lag is not None and 10.0 <= lead_lag <= 25.0, f'lead lag {lead_lag}'
 
 
 def test_withdrawn_guide_adds_no_curvature():

@@ -106,6 +106,20 @@ INTENT_MAX_KPH = 35.0
 NAV_INHERIT_GAP_M = 20.0
 NAV_POINT_KEEP_M = 60.0
 NAV_POINT_REACHED_M = 10.0
+# The map corner lies on the road centre line, often ahead of or beside the path of the car's own lane.
+# Above walking pace the camera decides where the turn is. The map only strengthens what it sees.
+_VISION_KPH = np.array([12.0, 15.0, 18.0, 22.0])
+_VISION_MARGIN = np.array([0.22, 0.08, 0.03, 0.015])
+_VISION_OPPOSE = np.array([0.05, 0.03, 0.01, 0.005])
+VISION_GAIN = 1.3
+VISION_TURN_K = 0.03
+VISION_RESUME_K = 0.015
+VISION_DONE_KPH = 18.0
+COMMIT_MARGIN = 0.05  # the driver is turning in too
+HEADING_LEAD_MIN_DEG = 10.0  # below this it is GPS and map noise
+# A corner the camera never saw: the map may lead once the car is this far behind the route heading.
+_BLIND_LAG_DEG = np.array([10, 25])
+_BLIND_MARGIN = np.array([0.0, 0.22])
 
 _A_ALLOW_KPH = np.array([0.0, 20.0, 40.0, 60.0, 80.0])
 _A_ALLOW = np.array([4.0, 4.0, 3.5, 3.0, 2.5])
@@ -1224,6 +1238,8 @@ class NavTurnAssist:
     self._ramp_latched = set()
     self._nav_confirmed_key = None
     self._model_turned_key = None
+    self._vision_turn_key = None
+    self._vision_done_key = None
     self._commit_s = 0.0
     self._commit_dir = 0
     self._nav_inherited_key = None
@@ -1277,7 +1293,7 @@ class NavTurnAssist:
     sign = 0
     if feature is not None:
       _start, _end, sign, _dpsi = feature
-      k_nav = self._nav_target(sign, CS, lat_delay)
+      k_nav = self._limit_nav(self._nav_target(sign, CS, lat_delay), k_in, feature, float(CS.vEgo))
       k_out = self._blend(k_in, k_nav, sign, CS)
       self._fade = 1.0
       self._fade_delta = k_out - k_in
@@ -1429,8 +1445,15 @@ class NavTurnAssist:
     if self._feature_key != key:
       self._feature_key = key
       self._psi_entry = self._route.profile.psi_at(self._est.s_est)
-      self._psi_ego = 0.0
+      self._psi_ego = self._heading_lead(sign)
     self._psi_ego += float(curvature) * v_ego * DT_CTRL
+
+  def _heading_lead(self, sign: int) -> float:
+    """Turn already made when a corner opens. A lag is not counted: it would only add steering."""
+    if not self._heading_valid:
+      return 0.0
+    lead = _wrap_deg(float(self._heading_deg) - math.degrees(self._psi_entry))
+    return math.radians(lead) if HEADING_LEAD_MIN_DEG < sign * lead < 90.0 else 0.0
 
   def _can_assist(self, CS, sm, active) -> bool:
     if not active or not self._enabled or not self._dest:
@@ -1654,6 +1677,35 @@ class NavTurnAssist:
     target = (k_ff + k_fb) * heading_taper_scale(v_ego, sign, psi_aim - self._psi_ego)
     return float(np.clip(target, -allow, allow))
 
+  def _limit_nav(self, k_nav: float, k_in: float, feature, v_ego: float) -> float:
+    """Keep the map's curvature within what the camera sees and the heading still to turn. 0.0 adds nothing."""
+    start, end, sign, _dpsi = feature
+    key = (round(start, 1), round(end, 1), sign)
+    kph = float(v_ego) * 3.6
+    seen = sign * float(k_in)
+    if seen >= VISION_TURN_K:
+      self._vision_turn_key = key
+    profile = self._route.profile
+    entry = self._psi_entry if self._psi_entry is not None else profile.psi_at(self._est.s_est)
+    if sign * (profile.psi_at(end) - entry - self._psi_ego) <= EXIT_HEADING_RAD:
+      return 0.0
+    if seen < -float(np.interp(kph, _VISION_KPH, _VISION_OPPOSE)):
+      return 0.0
+    saw_turn = self._vision_turn_key == key
+    if saw_turn and kph >= VISION_DONE_KPH and seen <= EXIT_K_IN:
+      self._vision_done_key = key
+    elif seen >= VISION_RESUME_K or kph < VISION_DONE_KPH:
+      self._vision_done_key = None
+    if self._vision_done_key == key:
+      return 0.0
+    margin = float(np.interp(kph, _VISION_KPH, _VISION_MARGIN))
+    if not saw_turn and kph <= GUARD_KPH:
+      lag = math.degrees(sign * (profile.psi_at(self._est.s_est) - entry - self._psi_ego))
+      margin = max(margin, float(np.interp(lag, _BLIND_LAG_DEG, _BLIND_MARGIN)))
+    if kph <= INTENT_MAX_KPH and self._commit_s >= COMMIT_HOLD_S and self._commit_dir == sign:
+      margin = max(margin, COMMIT_MARGIN)
+    return sign * min(sign * float(k_nav), VISION_GAIN * max(0.0, seen) + margin)
+
   def _blend(self, k_in, k_nav, sign, CS) -> float:
     v_ego = float(CS.vEgo)
     target_w = low_speed_blend(v_ego) * speed_weight(v_ego)
@@ -1661,7 +1713,7 @@ class NavTurnAssist:
       self._w = min(target_w, self._w + DT_CTRL / RAMP_UP_S)
     else:
       self._w = max(target_w, self._w - DT_CTRL / RAMP_DOWN_S)
-    if sign * k_in <= -NAV_MODEL_OPPOSE:
+    if sign * k_in <= -NAV_MODEL_OPPOSE or sign * k_nav <= 0.0:
       return k_in
     if sign * k_nav > sign * k_in:
       return k_in + self._w * (k_nav - k_in)
