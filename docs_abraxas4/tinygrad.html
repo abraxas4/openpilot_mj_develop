@@ -105,56 +105,72 @@
 <h1>tinygrad 추론 엔진 기술 문서</h1>
 <p class="subtitle">
   <code>openpilot/selfdrive/modeld/</code> &middot;
-  Snapdragon 845 / Adreno 630 &middot; 20 Hz 실시간 추론
+  GPU(QCOM 등) &middot; 20 Hz 실시간 추론 &middot; 기준 <code>b2a4861</code>
 </p>
+
+<div class="section">
+<div style="margin:14px 0 24px">
+  <h3 style="margin-bottom:8px">tinygrad 1/3 — 하는 일과 연결 개요</h3>
+  <a href="2027-01-02-0840---Claude-UML-tinygrad-1.png"><img src="2027-01-02-0840---Claude-UML-tinygrad-1.png" alt="tinygrad 1/3 하는 일과 연결 개요" style="max-width:100%;height:auto;display:block;"></a>
+</div>
+<div style="margin:14px 0 24px">
+  <h3 style="margin-bottom:8px">tinygrad 2/3 — 카메라·입력·주행 모델 계산</h3>
+  <a href="2027-01-02-0840---Claude-UML-tinygrad-2.png"><img src="2027-01-02-0840---Claude-UML-tinygrad-2.png" alt="tinygrad 2/3 카메라·입력·주행 모델 계산" style="max-width:100%;height:auto;display:block;"></a>
+</div>
+<div style="margin:14px 0 24px">
+  <h3 style="margin-bottom:8px">tinygrad 3/3 — 출력·우리 코드·운전자 모니터링</h3>
+  <a href="2027-01-02-0840---Claude-UML-tinygrad-3.png"><img src="2027-01-02-0840---Claude-UML-tinygrad-3.png" alt="tinygrad 3/3 출력·우리 코드·운전자 모니터링" style="max-width:100%;height:auto;display:block;"></a>
+</div>
+</div>
 
 <!-- ====================================================== -->
 <!-- 1. 전체 파이프라인 -->
 <!-- ====================================================== -->
 <div class="section">
   <h2>1. 전체 파이프라인 개요</h2>
+  <p>tinygrad는 학습된 신경망을 실행하는 추론 엔진(inference engine)이에요. 따로 실행되는 프로그램이 아니라, 주행 모델 프로세스 modeld와 운전자 모니터링 프로세스 dmonitoringmodeld가 불러 쓰는 라이브러리예요. ①~⑧은 위 그림의 번호예요.</p>
   <div class="diagram">
 <pre>
-<span class="a">카메라 (road)</span>  1920×1088 NV12 (YUV)
-<span class="a">카메라 (wide)</span>  1920×1088 NV12 (YUV)
-        │
+<span class="c">시작 전</span>
+① 빌드: ONNX 모델과 영상 변환(warp) → 실행용 파일(pickle)
+② 시작: modeld, dmonitoringmodeld가 pickle을 불러옴
+        comma 장치 GPU(DEV=QCOM) / Linux PC CPU / macOS METAL
+
+<span class="c">주행 중 (20 Hz)</span>
+③ 📷 일반 전방 카메라 VISION_STREAM_NARROW_ROAD ─┐
+   📷 광각 카메라     VISION_STREAM_WIDE_ROAD   ─┴─ VisionIPC → modeld
+        센서에 따라 1928×1208 또는 1344×760, NV12 (YUV)
+④ 📨 extrinsicsCalibration, deviceState, narrowRoadCameraState
+        → 카메라별 3×3 변환 행렬(M_inv)
+        영상과 다른 입력을 packed_input 하나에 모아 장치로 복사
         ▼
-┌─────────────────────────────────────────────────────────────────┐
-│  <span class="y">WARP STAGE</span>  (tinygrad JIT — Adreno 630 GPU)                   │
-│                                                                 │
-│  · Y/U/V 평면 분리 (NV12 디코딩)                                  │
-│  · Perspective Transform (3×3 행렬, calibration 기반)            │
-│  · 6채널 텐서로 reshape: 2프레임 × 3채널(Y,U,V)                  │
-│  · 출력: img_q (1,12,128,256)  big_img_q (1,12,128,256)         │
-└────────────────────────────┬────────────────────────────────────┘
-                             │
-        ┌────────────────────┤
-        │  features_buffer   │ (1,24,512) ← 이전 프레임 recurrent 상태
-        │  desire_q          │ (1,25,8)   ← 차선변경 의도 히스토리
-        │  traffic_convention│ (1,2)      ← LHD/RHD
-        │  action_t          │ (1,2)      ← 제어 지연 보상값
-        └────────────────────┤
-                             ▼
-┌─────────────────────────────────────────────────────────────────┐
-│  <span class="g">MODEL STAGE</span>   driving_supercombo.onnx → tinygrad JIT         │
-│               (driving_tinygrad.pkl, 빌드 시 생성)               │
-│                                                                 │
-│  핵심 연산: Conv2D → BatchNorm → LSTM/GRU → MDN 출력             │
-│  출력 텐서: (1, N_total_outputs) — 이후 슬라이싱                  │
-└──────────────────────────┬──────────────────────────────────────┘
-                           │
-                           ▼
-                 <span class="p">parse_model_outputs.py</span>
-           (softmax / sigmoid / MDN 파싱)
-                           │
-              ┌────────────┼────────────┐
-              ▼            ▼            ▼
-         <span class="o">modelV2</span>      <span class="o">cameraOdometry</span>  <span class="o">drivingModelData</span>
-         (cereal)        (pose)        (action)
-              │
-              ▼
-       <span class="r">controlsd / selfdrived</span>  →  CAN 출력 (조향 / 가감속)
+<span class="y">영상 변환(warp)</span>  driving_warp_{1928x1208,1344x760}_tinygrad.pkl
+        → new_img uint8 (2, 6, 128, 256)
+        ▼
+<span class="g">⑤ 주행 모델</span>  driving_supercombo.onnx → driving_tinygrad.pkl
+        추가 입력: desire, traffic_convention, action_t
+        이전 기록: state_img_q, state_desire_q, state_feat_q
+        계산 후 next_state_* 출력을 다음 장면의 state_* 입력으로 사용
+        ▼
+<span class="p">Parser</span>  parse_model_outputs.py → 평균·표준편차, sigmoid, softmax
+        ↓
+        ⑦ 자동 차로 변경(ALC) → DesireHelper → 다음 장면의 desire
+           (메시지를 보내기 직전에 실행)
+        ▼
+⑥ 📨 modelV2 ──────────────────────────────→ ⑧ 제어와 판단
+     modelV2.action → controlsd → carControl → card → sendcan (CAN, 조향)
+     modelV2.action → plannerd → longitudinalPlan → controlsd (가감속)
+   📨 cameraOdometry → locationd, calibrationd (카메라 움직임)
+   📨 drivingModelData (modelV2를 줄인 메시지, 주로 로그 기록)
 </pre>
+  </div>
+  <div class="card">
+    <h3>우리 코드(nav_assist)와 운전자 모니터링</h3>
+    <ul>
+      <li>자동 차로 변경(ALC)은 DesireHelper를 통해 다음 장면의 모델 입력 <code>desire</code>에 영향을 줘요. 실제 방향지시등은 켜지 않아요.</li>
+      <li>회전 보조(TRN)는 모델 계산이 끝난 뒤 controlsd에서 곡률(curvature)만 조정해요.</li>
+      <li>운전자 모니터링: 실내 카메라 VISION_STREAM_CABIN → dmonitoringmodeld → <code>driverStateV2</code> → dmonitoringd → <code>driverMonitoringState</code>.</li>
+    </ul>
   </div>
 </div>
 
@@ -163,85 +179,40 @@
 <!-- ====================================================== -->
 <div class="section">
   <h2>2. 입력 텐서 상세</h2>
-  <p>Policy Stage가 받는 모든 입력. Warp Stage 출력이 img_q/big_img_q로 전달됨.</p>
+  <p>주행 모델 하나(<code>driving_supercombo.onnx</code>)가 받는 텐서 7개예요. 텐서는 모델에 넣는 숫자 배열이에요. 내비게이션 경로나 지도 그림을 직접 받는 입력 텐서는 없어요.</p>
 
   <div class="tbl-wrap">
     <table>
-      <tr>
-        <th>입력 이름</th><th>Shape</th><th>타입</th><th>의미</th><th>출처</th>
-      </tr>
-      <tr>
-        <td><code>img_q</code></td>
-        <td><code>(1, 12, 128, 256)</code></td>
-        <td>float32</td>
-        <td>도로 카메라 2프레임 × 6채널(Y,U,V) — warped 후</td>
-        <td>Warp Stage 출력</td>
-      </tr>
-      <tr>
-        <td><code>big_img_q</code></td>
-        <td><code>(1, 12, 128, 256)</code></td>
-        <td>float32</td>
-        <td>광각 카메라 2프레임 × 6채널</td>
-        <td>Warp Stage 출력</td>
-      </tr>
-      <tr>
-        <td><code>features_buffer</code></td>
-        <td><code>(1, 24, 512)</code></td>
-        <td>float32</td>
-        <td>이전 24프레임의 hidden state — 순환 연결</td>
-        <td>이전 프레임 hidden_state 출력</td>
-      </tr>
-      <tr>
-        <td><code>desire_q</code></td>
-        <td><code>(1, 25, 8)</code></td>
-        <td>float32</td>
-        <td>차선변경 의도 히스토리 (8 클래스: keep, left, right 등)</td>
-        <td>selfdrived → modeld</td>
-      </tr>
-      <tr>
-        <td><code>traffic_convention</code></td>
-        <td><code>(1, 2)</code></td>
-        <td>float32</td>
-        <td>좌측통행/우측통행 one-hot: LHD=[1,0], RHD=[0,1]</td>
-        <td>IsRhdDetected param</td>
-      </tr>
-      <tr>
-        <td><code>action_t</code></td>
-        <td><code>(1, 2)</code></td>
-        <td>float32</td>
-        <td>[lat_delay + frame_delay, long_delay + frame_delay]<br>
-            제어 명령→실제 반응 지연 보상</td>
-        <td>lagd 추정값</td>
-      </tr>
-      <tr>
-        <td><code>tfm</code></td>
-        <td><code>(3, 3)</code></td>
-        <td>float32</td>
-        <td>도로 카메라 perspective transform 행렬</td>
-        <td>extrinsicsCalibration (pitch/yaw/roll)</td>
-      </tr>
-      <tr>
-        <td><code>big_tfm</code></td>
-        <td><code>(3, 3)</code></td>
-        <td>float32</td>
-        <td>광각 카메라 perspective transform 행렬</td>
-        <td>extrinsicsCalibration</td>
-      </tr>
+      <tr><th>입력 이름</th><th>크기(shape)</th><th>타입</th><th>의미</th><th>출처</th></tr>
+      <tr><td><code>new_img</code></td><td><code>(2, 6, 128, 256)</code></td><td>uint8</td><td>현재 장면(frame) 1장씩: [0] 일반 전방 카메라, [1] 광각 카메라</td><td>영상 변환(warp) 출력</td></tr>
+      <tr><td><code>desire</code></td><td><code>(8,)</code></td><td>float32</td><td>의도(desire). 하나만 1이 되는 값(one-hot). 새 의도가 시작된 장면에만 1을 넣음</td><td>modeld 안의 DesireHelper (운전자 입력, 자동 차로 변경 ALC)</td></tr>
+      <tr><td><code>traffic_convention</code></td><td><code>(1, 2)</code></td><td>float32</td><td>좌측 핸들 LHD=[1,0], 우측 핸들 RHD=[0,1]</td><td>driverMonitoringState.isRHD</td></tr>
+      <tr><td><code>action_t</code></td><td><code>(1, 2)</code></td><td>float32</td><td>[조향 방향, 속도 방향] 제어 지연을 고려한 시간(초)</td><td>lateralDelay.lateralDelay, Params CarParams.longitudinalActuatorDelay</td></tr>
+      <tr><td><code>state_img_q</code></td><td><code>(2, 5, 6, 128, 256)</code></td><td>uint8</td><td>카메라 2대의 이전 영상 기록 큐(queue)</td><td>이전 계산의 next_state_img_q</td></tr>
+      <tr><td><code>state_desire_q</code></td><td><code>(132, 1, 8)</code></td><td>float32</td><td>이전 의도(desire) 기록 큐</td><td>이전 계산의 next_state_desire_q</td></tr>
+      <tr><td><code>state_feat_q</code></td><td><code>(128, 1, 512)</code></td><td>float32</td><td>이전 특징(feature) 기록 큐. 특징은 모델이 영상에서 뽑아낸 정보</td><td>이전 계산의 next_state_feat_q</td></tr>
     </table>
   </div>
 
   <div class="card">
-    <h3>Warp Stage: 카메라 → img_q 변환 과정</h3>
+    <h3>영상 변환(warp): 카메라 → new_img</h3>
+    <p>카메라마다 3×3 변환 행렬을 써요. 두 카메라를 합친 <code>tfm</code>은 float32 <code>(2, 3, 3)</code>이고, 영상 변환에는 <code>M_inv</code>라는 이름으로 들어가요. 모델의 직접 입력은 아니에요.</p>
     <pre>
-<span class="c"># 입력: NV12 YUV 버퍼 (1920×1088, uint8, GPU 메모리 직접 참조)</span>
-raw_frame  →  Y 평면 추출 (1920×1088)
-           →  UV 평면 추출 (960×544, interleaved)
-           →  UV deinterleave → U, V 분리
-           →  warp_perspective(Y, tfm, 512×256 출력)
-           →  warp_perspective(U, tfm, 256×128 출력)
-           →  warp_perspective(V, tfm, 256×128 출력)
-           →  [Y0, U0, V0, Y1, U1, V1] 채널 스택 (2프레임)
-           →  reshape → (1, 12, 128, 256)  <span class="c"># img_q</span>
+<span class="c"># 입력: NV12 YUV 영상 (1928×1208 또는 1344×760, uint8)</span>
+VisionBuf.data → np.copyto → packed_input 안의 frames (카메라 2대)
+               → copy_inputs: 다른 입력과 함께 장치로 한 번에 복사
+<span class="c"># 밝기 Y와 색 U, V 분리</span>
+Y  : 1928×1208 또는 1344×760
+UV : 964×604   또는 672×380     <span class="c"># U, V가 번갈아 저장됨 (가로·세로 각각 절반)</span>
+     → U, V 분리
+<span class="c"># 카메라 보정값으로 가장 가까운 픽셀을 골라 영상 변환</span>
+Y → 512×256
+U → 256×128
+V → 256×128
+<span class="c"># 6채널로 묶기</span>
+Y의 짝수·홀수 행과 열 조합 4채널 + U + V
+  → 카메라별 (6, 128, 256)
+  → 카메라 2대를 합쳐 new_img (2, 6, 128, 256)
     </pre>
     <div class="files">
       <span class="file">openpilot/selfdrive/modeld/modeld.py</span>
@@ -273,8 +244,11 @@ raw_frame  →  Y 평면 추출 (1920×1088)
       </tr>
       <tr>
         <td><code>action</code></td>
-        <td><code>(1, 2)</code></td>
-        <td>[desired_curvature, desired_accel] — 즉각 제어 명령</td>
+        <td><code>(1, 4)</code></td>
+        <td>모델 원본 출력. <code>get_action_from_model</code>에서 제어값으로 변환<br>
+            곡률(curvature) = <code>action[0,0] / max(2.5, vEgo)²</code><br>
+            가속도(acceleration) = <code>action[0,1]</code> (0.3초 동안 부드럽게 처리)<br>
+            → <code>modelV2.action.desiredCurvature</code>, <code>desiredAcceleration</code>, <code>shouldStop</code></td>
       </tr>
     </table>
   </div>
@@ -298,11 +272,11 @@ X_IDXS = [0, 0.24, 0.96, 2.16, 3.84, 6.00, ... , 192.0]
   <div class="tbl-wrap">
     <table>
       <tr><th>출력 이름</th><th>Shape</th><th>내용</th></tr>
-      <tr><td><code>lane_lines</code></td><td><code>(1,4,33,2)</code></td><td>차선 4개 × 33m × (y,z) 위치</td></tr>
+      <tr><td><code>lane_lines</code></td><td><code>(1,4,33,2)</code></td><td>차선 4개 × 33개 점 (전방 0~192 m) × (y,z) 위치</td></tr>
       <tr><td><code>lane_lines_prob</code></td><td><code>(1,8)</code></td><td>차선 존재 확률 (sigmoid)</td></tr>
-      <tr><td><code>lane_lines_stds</code></td><td><code>(1,4,33,2)</code></td><td>차선 위치 불확실성</td></tr>
-      <tr><td><code>road_edges</code></td><td><code>(1,2,33,2)</code></td><td>도로 가장자리 좌/우 × 33m × (y,z)</td></tr>
-      <tr><td><code>road_edges_stds</code></td><td><code>(1,2,33,2)</code></td><td>도로 가장자리 불확실성</td></tr>
+      <tr><td><code>lane_lines_stds</code></td><td><code>(1,4,33,2)</code></td><td>차선별 33개 점(0~192 m)의 (y,z) 위치 불확실성</td></tr>
+      <tr><td><code>road_edges</code></td><td><code>(1,2,33,2)</code></td><td>도로 가장자리 좌/우 × 33개 점 (전방 0~192 m) × (y,z)</td></tr>
+      <tr><td><code>road_edges_stds</code></td><td><code>(1,2,33,2)</code></td><td>도로 가장자리별 33개 점(0~192 m)의 (y,z) 위치 불확실성</td></tr>
     </table>
   </div>
 
@@ -314,8 +288,8 @@ X_IDXS = [0, 0.24, 0.96, 2.16, 3.84, 6.00, ... , 192.0]
       <tr>
         <td><code>lead</code></td>
         <td><code>(1,3,6,4)</code></td>
-        <td>앞차 3개 × 6 타임스텝 × (x, y, v_x, v_y)<br>
-            x=종방향 거리(m), v_x=상대속도(m/s)</td>
+        <td>앞차 3개 × 6 시점(0, 2, 4, 6, 8, 10초) × (x, y, v, a)<br>
+            x=앞쪽 거리, y=옆쪽 거리, v=속도, a=가속도(acceleration)</td>
       </tr>
       <tr><td><code>lead_stds</code></td><td><code>(1,3,6,4)</code></td><td>앞차 예측 불확실성</td></tr>
     </table>
@@ -326,14 +300,14 @@ X_IDXS = [0, 0.24, 0.96, 2.16, 3.84, 6.00, ... , 192.0]
     <table>
       <tr><th>출력 이름</th><th>Shape</th><th>내용</th></tr>
       <tr><td><code>desire_state</code></td><td><code>(1,8)</code></td><td>현재 차선변경 의도 (softmax)</td></tr>
-      <tr><td><code>desire_pred</code></td><td><code>(1,4,8,8)</code></td><td>미래 4단계 의도 예측</td></tr>
+      <tr><td><code>desire_pred</code></td><td><code>(1,4,8)</code></td><td>미래 4단계 × 의도(desire) 8종 예측</td></tr>
       <tr>
         <td><code>meta</code></td>
         <td><code>(1,55)</code></td>
         <td>engagement_prob(1) + disengage_preds(30) + driver_input_preds(24)<br>
             t=2,4,6,8,10초의 brake/gas/steer/hard_brake 확률</td>
       </tr>
-      <tr><td><code>hidden_state</code></td><td><code>(1,512)</code></td><td>다음 프레임으로 전달되는 recurrent 상태</td></tr>
+      <tr><td><code>hidden_state</code></td><td><code>(1,512)</code></td><td>모델 내부에서 만든 512개 값. 별도 메시지로 보내지 않음(<code>SEND_RAW_PRED</code>일 때 rawPredictions에 포함)</td></tr>
     </table>
   </div>
 
@@ -393,7 +367,7 @@ else:                  confidence = RED
 <pre>
 <span class="y">1. ONNX 파싱</span>  (tinygrad/nn/onnx.py)
    OnnxPBBufferedReader → computational graph 추출
-   · Nodes: Conv, Reshape, MatMul, LSTM, LayerNorm 등 200+ 연산자
+   · Nodes: Conv, Reshape, MatMul, LayerNorm 등 200+ 연산자
    · Initializers: 가중치 & 바이어스 텐서
    · Inputs/Outputs: 텐서 명세 (이름, shape, dtype)
 
@@ -402,7 +376,8 @@ else:                  confidence = RED
 <span class="y">2. Tinygrad IR 변환</span>
    ONNX op → tinygrad Tensor 연산 매핑
    예) ONNX Conv → Tensor.conv2d()
-       ONNX LSTM → Tensor.lstm() (unrolled)
+       ONNX MatMul → 행렬 곱(@)
+       ONNX Gelu → Tensor.gelu()
        ONNX Softmax → Tensor.softmax()
 
         ↓
@@ -422,7 +397,7 @@ else:                  confidence = RED
 
         ↓
 
-<span class="y">5. GPU 실행</span>  (Adreno 630, KGSL IOCTL)
+<span class="y">5. GPU 실행</span>  (QCOM GPU, KGSL IOCTL)
    QCOMComputeQueue.exec() → KGSL ioctl 제출
    THREAD64 모드, Cache flush, Memory barrier
    결과 → CPU 메모리 전송
@@ -462,17 +437,22 @@ dist = softmax(raw, axis=-1)
 
   <div class="card">
     <h3>순환 연결 (Temporal Context)</h3>
-    <p>매 프레임 hidden_state를 다음 프레임에 피드백하여 시계열 문맥 유지.</p>
+    <p>모델이 영상, 의도(desire), 특징(feature)의 기록을 갱신하고, modeld는 계산이 끝날 때마다 출력 버퍼와 입력 버퍼를 맞바꿔 다음 장면에 써요.</p>
     <pre>
-<span class="c"># modeld.py: 매 프레임</span>
-model_output = policy_jit(img_q, big_img_q, feat_q, desire_q, packed_npy)
+<span class="c"># modeld.py ModelState: 간략히 표시</span>
+<span class="c"># next_&lt;name&gt; 출력이 있는 입력을 상태 쌍으로 찾음</span>
+self.state_pairs = {name: f<span class="s">'next_{name}'</span> for name in self.input_shapes
+                    if f<span class="s">'next_{name}'</span> in jits['metadata']['output_shapes']}
+<span class="c"># state_img_q    → next_state_img_q     uint8   (2, 5, 6, 128, 256)</span>
+<span class="c"># state_desire_q → next_state_desire_q  float32 (132, 1, 8)</span>
+<span class="c"># state_feat_q   → next_state_feat_q    float32 (128, 1, 512)</span>
 
-<span class="c"># 출력 → 다음 입력으로</span>
-npy[<span class="s">'prev_feat'</span>] = model_output[hidden_state_slice]  <span class="c"># (1, 512)</span>
+self.run_model(output_buffers=self.outputs, **self.input_queues)
 
-<span class="c"># features_buffer: 24프레임 롤링 윈도우</span>
-feat_q[<span class="s">'features_buffer'</span>] = rolling_window(npy[<span class="s">'prev_feat'</span>], size=24)
-<span class="c"># → (1, 24, 512): 약 1.2초(24프레임 × 50ms)의 문맥 보존</span>
+<span class="c"># 모델 안에서 오래된 기록을 덜어내고 새 값을 추가 (Slice + Concat)</span>
+<span class="c"># 계산 후 데이터를 복사하지 않고 버퍼만 맞바꿈</span>
+<span class="k">for</span> name, next_name <span class="k">in</span> self.state_pairs.items():
+    self.input_queues[name], self.outputs[next_name] = self.outputs[next_name], self.input_queues[name]
     </pre>
   </div>
 </div>
@@ -481,15 +461,15 @@ feat_q[<span class="s">'features_buffer'</span>] = rolling_window(npy[<span clas
 <!-- 5. 하드웨어 & 성능 -->
 <!-- ====================================================== -->
 <div class="section">
-  <h2>5. 하드웨어 백엔드 (Snapdragon 845 / Adreno 630)</h2>
+  <h2>5. 하드웨어 백엔드 (comma 장치 GPU)</h2>
 
   <div class="card">
     <h3>실행 구조</h3>
     <div class="tbl-wrap">
       <table>
         <tr><th>구성요소</th><th>내용</th></tr>
-        <tr><td>SoC</td><td>Qualcomm Snapdragon 845</td></tr>
-        <tr><td>GPU</td><td>Adreno 630 (OpenCL 2.0)</td></tr>
+        <tr><td>SoC</td><td>Qualcomm Snapdragon 845 (comma three, comma 3X, comma four)</td></tr>
+        <tr><td>GPU</td><td>Qualcomm GPU (tinygrad DEV=QCOM)</td></tr>
         <tr><td>GPU 드라이버</td><td>KGSL (Kernel Graphics Support Library) IOCTL</td></tr>
         <tr><td>셰이더 컴파일러</td><td>IR3 ISA (Adreno 전용 ISA)</td></tr>
         <tr><td>패킷 포맷</td><td>PKT7 (compute), PKT4 (register write)</td></tr>
@@ -502,18 +482,24 @@ feat_q[<span class="s">'features_buffer'</span>] = rolling_window(npy[<span clas
 
   <div class="card">
     <h3>메모리 최적화</h3>
+    <p>카메라 버퍼를 복사 없이 직접 읽는 것(zero-copy)은 운전자 모니터링 모델뿐이에요. 주행 모델은 영상을 다른 입력과 함께 묶어 한 번에 장치로 복사해요.</p>
     <pre>
-<span class="c"># 카메라 버퍼 직접 참조 (zero-copy)</span>
-<span class="c"># modeld.py: GPU 메모리에 텐서 뷰 생성, 복사 없음</span>
-cache_key = (key, ctypes_ptr_of_yuv_buffer)
-<span class="k">if</span> cache_key <span class="k">not in</span> blob_cache:
-    blob_cache[cache_key] = Tensor.from_blob(ptr, (yuv_size,),
-                                              dtype=<span class="s">'uint8'</span>,
-                                              device=WARP_DEV)
+<span class="c"># modeld.py: 주행 모델 — 복사 후 한 번에 장치로 전송</span>
+<span class="k">for</span> i, key <span class="k">in</span> enumerate(self.vision_input_names):
+    np.copyto(self.frames[i], np.frombuffer(bufs[key].data, dtype=np.uint8,
+                                            count=self.frame_copy_size))
+    self.npy[<span class="s">'tfm'</span>][i] = transforms[key]
+<span class="c"># packed_input = tfm, desire, traffic_convention, action_t + 카메라 영상 2장</span>
+self.copy_inputs()
 
-<span class="c"># 입력 큐: 롤링 버퍼 방식 (shift + cat)</span>
-<span class="c"># 매 프레임 전체 복사 대신 새 프레임만 append</span>
-img_buf = img_buf[1:].cat(new_frame, dim=0)  <span class="c"># (5,6,128,256)</span>
+<span class="c"># dmonitoringmodeld.py: 운전자 모니터링 모델 — 카메라 버퍼 직접 참조</span>
+ptr = np.frombuffer(buf.data, dtype=np.uint8).ctypes.data
+<span class="k">if</span> ptr <span class="k">not in</span> self._blob_cache:
+    self._blob_cache[ptr] = Tensor.from_blob(ptr, (self.frame_buf_params[3],),
+                                             dtype=<span class="s">'uint8'</span>, device=self.DEV)
+
+<span class="c"># 주행 모델 기록 큐: 모델 안에서 이전 기록 일부와 새 값을 이어 붙임 (Slice + Concat)</span>
+<span class="c"># modeld는 next_state_* 와 state_* 버퍼를 맞바꿈</span>
     </pre>
   </div>
 </div>
@@ -529,6 +515,7 @@ img_buf = img_buf[1:].cat(new_frame, dim=0)  <span class="c"># (5,6,128,256)</sp
       <tr><th>파일</th><th>용도</th><th>포맷</th><th>비고</th></tr>
       <tr><td><code>driving_supercombo.onnx</code></td><td>메인 주행 모델</td><td>ONNX</td><td>LFS, 약 70 MB</td></tr>
       <tr><td><code>driving_tinygrad.pkl</code></td><td>컴파일된 주행 JIT</td><td>Pickle</td><td>빌드 산출물. 저장소에 없음</td></tr>
+      <tr><td><code>driving_warp_1928x1208_tinygrad.pkl</code><br><code>driving_warp_1344x760_tinygrad.pkl</code></td><td>주행 카메라 영상 변환(warp)</td><td>Pickle</td><td>빌드 산출물. 카메라 해상도(width×height)마다 생성</td></tr>
       <tr><td><code>big_driving_tinygrad.pkl</code></td><td>USB GPU용 주행 JIT</td><td>Pickle</td><td>저장소에 포함</td></tr>
       <tr><td><code>dmonitoring_model.onnx</code></td><td>운전자 모니터링 모델</td><td>ONNX</td><td>LFS, 약 7.8 MB</td></tr>
       <tr><td><code>dmonitoring_model_tinygrad.pkl</code></td><td>운전자 모니터링 JIT</td><td>Pickle</td><td>빌드 산출물</td></tr>
@@ -546,33 +533,46 @@ img_buf = img_buf[1:].cat(new_frame, dim=0)  <span class="c"># (5,6,128,256)</sp
 <pre>
 <span class="a">━━━━ 입력 (20 Hz) ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━</span>
 
-  Road Camera  (1920×1088, NV12) ──┐
-  Wide Camera  (1920×1088, NV12) ──┼──▶ Warp ──▶ img_q, big_img_q
-  Calibration  (rpy euler)       ──┘            (1,12,128,256)
-
-  Previous hidden_state ──▶ features_buffer (1,24,512)
-  Desire intent         ──▶ desire_q        (1,25,8)
-  LHD/RHD flag          ──▶ traffic_conv    (1,2)
-  lagd delay estimate   ──▶ action_t        (1,2)
+  일반 전방·광각 카메라 (1928×1208 또는 1344×760, NV12)
+      + extrinsicsCalibration → 영상 변환(warp)
+                              → new_img            uint8   (2, 6, 128, 256)
+  DesireHelper (modeld)       → desire             float32 (8,)
+  driverMonitoringState.isRHD → traffic_convention float32 (1, 2)
+  제어 지연 시간              → action_t           float32 (1, 2)
+  이전 계산의 next_state_*    → state_img_q        uint8   (2, 5, 6, 128, 256)
+                              → state_desire_q     float32 (132, 1, 8)
+                              → state_feat_q       float32 (128, 1, 512)
 
 <span class="g">━━━━ 신경망 처리 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━</span>
 
-  Conv2D → BatchNorm → Activation (반복)
-  → LSTM/GRU (시계열 처리)
-  → MDN 헤드 (다중 가설 출력)
-  → flat 텐서 (1, N) 출력
+  driving_tinygrad.pkl: 합성곱(Conv), 행렬 곱(MatMul, Gemm) 등
+  → outputs (1, 2580)
+  → next_state_* : 기록 큐를 모델 안에서 갱신 (Slice + Concat)
+  → modeld가 next_state_* 와 state_* 버퍼를 맞바꿈
 
 <span class="o">━━━━ 출력 파싱 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━</span>
 
-  ┌─ plan          (33 timesteps, 0~10s)  ──▶  경로 계획
-  ├─ action        (즉각 제어)             ──▶  curvature, accel → controlsd
-  ├─ lane_lines    (4개 × 33m)            ──▶  차선 시각화
-  ├─ road_edges    (2개 × 33m)            ──▶  도로 경계
-  ├─ lead          (3개 앞차, 6 timestep) ──▶  radarState 보완
-  ├─ meta          (brake/disengage 확률) ──▶  selfdrived 안전 판단
-  ├─ desire_state  (8 클래스)              ──▶  차선변경 의도
-  ├─ pose          (6-DOF)                ──▶  extrinsicsCalibration 업데이트
-  └─ hidden_state  (512)                  ──▶  다음 프레임 입력으로 피드백
+  plan          (33개 시점, 0~10초)        → 주행 경로(plan)
+  action        (1, 4)                     → modelV2.action
+       곡률(curvature) = action[0,0] / max(2.5, vEgo)²
+       가속도(acceleration) = action[0,1] 을 부드럽게 만든 값
+  lane_lines    (4개 차선 × 33개 점, 0~192 m) → modelV2.laneLines
+  road_edges    (2개 가장자리 × 33개 점)   → modelV2.roadEdges
+  lead          (앞차 3개, x, y, v, a)     → modelV2.leadsV3 → radard
+  meta          (제동·해제 예측)           → selfdrived 등
+  desire_pred   (1, 4, 8), desire_state (1, 8) → modelV2.meta
+  pose          (1, 6)                     → cameraOdometry
+  hidden_state  (1, 512)                   → 별도 메시지로 보내지 않음
+
+<span class="r">━━━━ 제어 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━</span>
+
+  modelV2 → controlsd → carControl → card → sendcan → CAN
+  modelV2 → plannerd → longitudinalPlan → controlsd
+
+<span class="y">━━━━ 운전자 모니터링 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━</span>
+
+  실내 카메라 → dmonitoringmodeld (input_img, calib)
+             → driverStateV2 → dmonitoringd → driverMonitoringState
 </pre>
   </div>
 </div>
