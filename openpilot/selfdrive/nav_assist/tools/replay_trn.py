@@ -119,8 +119,12 @@ def _rlogs(root: Path, route: str) -> list[Path]:
       hits.append(path)
   def sort_key(path: Path):
     segment = _segment_number(path)
-    route_name = path.parent.parent.name if path.parent.name.isdigit() else path.parent.name
-    return (route_name, segment, path.name)
+    folder = path.parent.name
+    route_name = path.parent.parent.name if folder.isdigit() or '--' in folder else folder
+    route_tail = route_name.rsplit('--', 1)[-1]
+    route_index = int(route_tail) if route_tail.isdigit() else -1
+    route_prefix = route_name.rsplit('--', 1)[0] if route_tail.isdigit() else route_name
+    return (route_prefix, route_index, segment, path.name)
   return sorted(hits, key=sort_key)
 
 
@@ -133,6 +137,63 @@ def _feature_dpsi(assist) -> float:
   if feature is None:
     return 0.0
   return abs(math.degrees(float(feature[3])))
+
+
+def _frame_reason(assist, cs, sm, k_in, k_out, active):
+  if assist.debug.mode == 'assist' and abs(k_out - k_in) <= 1e-4:
+    return 'assisted but model larger'
+  if assist.debug.mode == 'assist':
+    return 'assisted'
+  try:
+    if not assist._can_assist(cs, sm, active):
+      return 'can_assist failed'
+  except Exception:
+    return 'can_assist failed'
+  from openpilot.selfdrive.nav_assist.turn.assist import _next_feature
+  profile = assist._route.profile
+  feature = _next_feature(profile, assist._est.s_est) if getattr(profile, 'ready', False) else None
+  if feature is None:
+    return 'outside window'
+  start, end, sign, dpsi = feature
+  key = (round(start, 1), round(end, 1), sign)
+  try:
+    v_ego = float(cs.vEgo)
+    la = assist._lookahead(v_ego, key=key)
+  except Exception:
+    la = 5.0
+    v_ego = 0.0
+  if not (start - max(la, 5.0) - 5.0 <= assist._est.s_est <= end + 10.0):
+    return 'outside window'
+  if key in getattr(assist, '_cancelled', ()):
+    return 'cancelled'
+  try:
+    if assist._direction_conflict(sm, cs, sign):
+      return 'direction conflict'
+  except Exception:
+    pass
+  try:
+    if not assist._ramp_confirmed(sm, cs, start, end, sign, key):
+      return 'ramp unconfirmed'
+  except Exception:
+    pass
+  try:
+    if hasattr(assist, '_speed_guard_allows') and not assist._speed_guard_allows(sm, cs, feature, key, k_in, v_ego):
+      confirmed = assist._nav_confirmed_key == key
+      if not confirmed:
+        return 'nav unconfirmed'
+      return 'model too weak'
+  except Exception:
+    pass
+  if getattr(assist, '_fade_span', None) == 0.15 or assist.debug.mode in ('idle', 'pass'):
+    return 'exit released'
+  return 'exit released'
+
+
+def _opposite_added(k_in, k_out, torque):
+  if abs(float(torque)) < 1.0:
+    return 0.0
+  driver_dir = -1 if float(torque) > 0.0 else 1
+  return max(0.0, -driver_dir * (float(k_out) - float(k_in)))
 
 
 def _feature_bounds(assist):
@@ -192,6 +253,8 @@ def _replay_window(paths, window, assist_cls, vm_from_cp, path_steer_cls):
   prev_abs_kin = None
   last_stamp = None
   samples = []
+  reasons = {}
+  opposite = 0.0
   next_sample = None
   saw_external_wall = False
   controls = None
@@ -262,6 +325,12 @@ def _replay_window(paths, window, assist_cls, vm_from_cp, path_steer_cls):
       max_delta = max(max_delta, abs(k_out - k_in))
       if assist.debug.mode == 'assist' and abs(k_out - k_in) > 1e-4:
         engaged = True
+      reason = _frame_reason(assist, cs, sm, k_in, k_out, active)
+      reasons[reason] = reasons.get(reason, 0) + 1
+      try:
+        opposite = max(opposite, _opposite_added(k_in, k_out, float(cs.steeringTorque)))
+      except (TypeError, ValueError, AttributeError):
+        pass
       dpsi = max(dpsi, _feature_dpsi(assist))
       if crossed_straight:
         straight_since = stamp
@@ -275,6 +344,14 @@ def _replay_window(paths, window, assist_cls, vm_from_cp, path_steer_cls):
           next_sample = stamp
         if stamp + 1e-9 >= next_sample:
           start_f, end_f = _feature_bounds(assist)
+          nav_minus = None
+          try:
+            from openpilot.selfdrive.nav_assist.turn.assist import instruction_distance_m
+            dist = instruction_distance_m(cs, sm)
+            if dist is not None and start_f is not None:
+              nav_minus = float(assist._est.s_est) + float(dist) - float(start_f)
+          except Exception:
+            nav_minus = None
           samples.append({
             't': stamp - start,
             'k_in': k_in,
@@ -284,6 +361,10 @@ def _replay_window(paths, window, assist_cls, vm_from_cp, path_steer_cls):
             'feature_start': start_f,
             'feature_end': end_f,
             'available': bool(assist._est.available),
+            'speed': float(cs.vEgo) * 3.6,
+            'driver_torque': float(getattr(cs, 'steeringTorque', 0.0)),
+            'dpsi': _feature_dpsi(assist),
+            'nav_minus_start': nav_minus,
             'torque': _torque_fields(controls) if controls is not None else (None, None, None, None),
           })
           next_sample += 0.1
@@ -302,6 +383,8 @@ def _replay_window(paths, window, assist_cls, vm_from_cp, path_steer_cls):
     'release_delay': release_delay,
     'release_open': release_open,
     'samples': samples,
+    'reasons': reasons,
+    'opposite': opposite,
   }
 
 
@@ -318,8 +401,14 @@ def _print_result(label, window, result):
     delay = f"{result['release_delay']:.3f}"
   print(
     f"{window['name']} {label} max_dk={result['max_delta']:.4f} "
-    f"engaged={'y' if result['engaged'] else 'n'} dpsi={result['dpsi']:.1f} release_s={delay}"
+    f"engaged={'y' if result['engaged'] else 'n'} dpsi={result['dpsi']:.1f} release_s={delay} "
+    f"opposite={result.get('opposite', 0.0):.4f} "
+    f"wrong_dir={'pass' if result.get('opposite', 0.0) <= 0.002 else 'fail'}"
   )
+  reasons = result.get('reasons') or {}
+  if reasons:
+    bits = ' '.join(f'{name}={reasons[name]}' for name in sorted(reasons))
+    print(f"{window['name']} {label} reasons {bits}")
   if not (window.get('diag') or window.get('torque')):
     return
   for row in result['samples']:
@@ -329,6 +418,8 @@ def _print_result(label, window, result):
       f"s_est={row['s_est']:.1f} xtrack={row['xtrack']:.2f} "
       f"feature_start={_fmt_opt(row['feature_start'], '.1f')} feature_end={_fmt_opt(row['feature_end'], '.1f')} "
       f"available={'y' if row['available'] else 'n'} "
+      f"speed={row['speed']:.1f} driver_torque={row['driver_torque']:.1f} "
+      f"dpsi={row['dpsi']:.1f} nav_minus_start={_fmt_opt(row['nav_minus_start'], '.1f')} "
       f"p={_fmt_opt(p, '.3f')} i={_fmt_opt(i, '.3f')} f={_fmt_opt(f, '.3f')} error={_fmt_opt(err, '.3f')}"
     )
 

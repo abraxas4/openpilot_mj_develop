@@ -473,6 +473,94 @@ def test_split_left_turn_straight_model_adds_nothing():
   assert assisted == 0 and peak == 0.0, f'assisted {assisted} peak {peak}'
 
 
+def _feature_peak(profile, feature):
+  return max(abs(float(profile.kappa_at(s))) for s in np.arange(feature[0], feature[1] + 0.5, 0.5))
+
+
+def _assist_frames(profile, feature, speed, model_scale, instruction_s, until_s):
+  assist, _ = _assist_on_corner()
+  v = speed / 3.6
+  s = max(float(profile.s[0]), feature[0] - 35.0)
+  k_curve = feature[2] * model_scale * _feature_peak(profile, feature)
+  frames = 0
+  while s <= until_s:
+    _place(assist, profile, s)
+    k_in = k_curve if feature[0] - 2.0 <= s <= feature[1] else 0.0
+    out = assist.update(k_in, _cs(speed), _MapSM(distance=instruction_s - s, modifier='right' if feature[2] > 0 else 'left'),
+                        k_in, _VM(), _lp(), 0.2, True)
+    if assist.debug.mode == 'assist':
+      frames += 1
+    s += v * DT_CTRL
+  return frames
+
+
+def test_early_instruction_49deg_curve_stays_assisted():
+  profile = _arc_route(18.0, 49.0, lead=40.0, tail=24.0)
+  feature = profile.features[0]
+  assert 45.0 <= abs(math.degrees(feature[3])) <= 53.0
+  frames = _assist_frames(profile, feature, 32.0, 0.8, feature[0] - 20.0, feature[1])
+  assert frames >= 150, f'assisted frames {frames}'
+
+
+def _split_right_route(first_deg=32.0, second_deg=45.0, gap=17.0, radius=20.0):
+  xs = [float(v) for v in range(0, 41)]
+  ys = [0.0] * len(xs)
+  heading = 0.0
+  x0, y0 = xs[-1], ys[-1]
+  steps = 36
+  for i in range(1, steps + 1):
+    ang = math.radians(first_deg) * i / steps
+    xs.append(x0 + radius * math.sin(ang))
+    ys.append(y0 - radius * (1.0 - math.cos(ang)))
+  heading = math.radians(first_deg)
+  x1, y1 = xs[-1], ys[-1]
+  for i in range(1, int(gap) + 7):
+    xs.append(x1 + i * math.cos(heading))
+    ys.append(y1 - i * math.sin(heading))
+  x2, y2 = xs[-1], ys[-1]
+  for i in range(1, steps + 1):
+    ang = math.radians(second_deg) * i / steps
+    xs.append(x2 + radius * (math.sin(heading + ang) - math.sin(heading)))
+    ys.append(y2 - radius * (math.cos(heading) - math.cos(heading + ang)))
+  heading2 = heading + math.radians(second_deg)
+  x3, y3 = xs[-1], ys[-1]
+  for i in range(1, 21):
+    xs.append(x3 + i * math.cos(heading2))
+    ys.append(y3 - i * math.sin(heading2))
+  return RouteCurvatureProfile.from_local_xy(xs, ys)
+
+
+def test_split_32_45_curves_both_assisted():
+  profile = _split_right_route()
+  assert len(profile.features) >= 2
+  first, second = profile.features[0], profile.features[1]
+  assert first[2] > 0 and second[2] > 0
+  assert 15.0 <= second[0] - first[1] <= 19.0
+  assist, _ = _assist_on_corner()
+  speed = 32.0
+  v = speed / 3.6
+  s = first[0] - 35.0
+  counts = {0: 0, 1: 0}
+  peaks = (_feature_peak(profile, first), _feature_peak(profile, second))
+  while s <= second[1]:
+    _place(assist, profile, s)
+    if first[0] - 2.0 <= s <= first[1]:
+      k_in = 0.8 * peaks[0]
+      idx = 0
+    elif second[0] - 2.0 <= s <= second[1]:
+      k_in = 0.8 * peaks[1]
+      idx = 1
+    else:
+      k_in = 0.0
+      idx = None
+    out = assist.update(k_in, _cs(speed), _MapSM(distance=(first[0] - 20.0) - s, modifier='right'),
+                        k_in, _VM(), _lp(), 0.2, True)
+    if idx is not None and assist.debug.mode == 'assist':
+      counts[idx] += 1
+    s += v * DT_CTRL
+  assert counts[0] >= 50 and counts[1] >= 50, f'assisted {counts}'
+
+
 def test_replay_trn_requires_log_dir(monkeypatch):
   import subprocess
   import sys

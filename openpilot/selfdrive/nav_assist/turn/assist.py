@@ -196,19 +196,6 @@ def new_engagement_floor(v_ego: float, peak_kappa: float) -> float:
   return NEW_ENGAGE_FRAC * min(float(peak_kappa), NEW_ENGAGE_ACCEL / (v * v))
 
 
-def driver_commits_turn(CS, sign: int) -> bool:
-  try:
-    torque = float(CS.steeringTorque)
-  except (TypeError, ValueError, AttributeError):
-    torque = 0.0
-  toward = (sign > 0 and torque < 0.0) or (sign < 0 and torque > 0.0)
-  if toward and abs(torque) >= T_INTENT_ON:
-    return True
-  left = bool(getattr(CS, 'leftBlinker', False))
-  right = bool(getattr(CS, 'rightBlinker', False))
-  return (sign < 0 and left and not right) or (sign > 0 and right and not left)
-
-
 def heading_taper_scale(v_ego: float, sign: int, heading_err: float) -> float:
   """Full low-speed scale while the car lags the route, tapering to 1.0 as heading catches up."""
   base = low_speed_scale(v_ego)
@@ -1543,7 +1530,6 @@ class NavTurnAssist:
     self._feature_key = None
     self._psi_entry = None
     self._psi_ego = 0.0
-    self._nav_confirmed_key = None
 
   def _direction_conflict(self, sm, CS, sign: int) -> bool:
     try:
