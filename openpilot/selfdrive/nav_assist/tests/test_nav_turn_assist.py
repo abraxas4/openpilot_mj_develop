@@ -239,9 +239,7 @@ def test_closed_loop_right_corner():
     assist._est.available = True
     assist._est.on_route = True
     cs = SimpleNamespace(vEgo=v, **cs_base)
-    # Keep the model in the turn until the feature ends, then let it go straight.
-    k_in = max(0.0, float(profile.kappa_at(s_true)))
-    cmd = assist.update(k_in, cs, _MapSM(distance=max(0.0, 40.0 - s_true)), kappa, _VM(),
+    cmd = assist.update(0.0, cs, _MapSM(distance=max(0.0, 40.0 - s_true)), kappa, _VM(),
                         SimpleNamespace(angleOffsetDeg=0.0, roll=0.0), 0.2, True)
     if cmd < -1e-4:
       opposite = True
@@ -262,8 +260,7 @@ def test_closed_loop_right_corner():
   turned = (bearing - heading0) % 360.0
   # Right turn increases clockwise bearing from 90 toward 180.
   assert 80.0 <= turned <= 100.0
-  # The shorter exit tail and the longer low-speed lookahead move the path off the old arc.
-  assert max_dev <= 5.5
+  assert max_dev <= 2.5
   assert opposite is False
 
 

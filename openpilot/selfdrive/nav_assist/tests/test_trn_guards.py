@@ -162,9 +162,10 @@ def test_exit_releases_within_0_2s_when_model_is_straight():
   for _ in range(60):
     held = assist.update(0.0, cs, _MapSM(distance=4.0), 0.0, _VM(), _lp(), 0.2, True)
   assert held > 0.02
-  from openpilot.selfdrive.nav_assist.turn.assist import entry_lookahead_m
-  la = entry_lookahead_m(14.0 / 3.6, 0.2, False)
-  _place(assist, profile, feature[1] - la + 0.05)
+  # Heading has caught the route, and the car is past the 2 m exit tail.
+  assist._psi_entry = profile.psi_at(feature[0])
+  assist._psi_ego = profile.psi_at(feature[1]) - assist._psi_entry
+  _place(assist, profile, feature[1] + 2.05)
   released_at = None
   for step in range(int(0.25 / DT_CTRL)):
     out = assist.update(0.004, cs, _MapSM(distance=-1.0), 0.004, _VM(), _lp(), 0.2, True)
@@ -174,14 +175,91 @@ def test_exit_releases_within_0_2s_when_model_is_straight():
   assert released_at is not None and released_at <= 0.2
 
 
-def test_entry_lookahead_lead_only_when_slow_or_nav_confirmed():
+def test_entry_lookahead_lead_only_when_nav_confirmed():
   from openpilot.selfdrive.nav_assist.turn.assist import entry_lookahead_m, lookahead_m
   slow = 14.0 / 3.6
+  mid = 22.5 / 3.6
   fast = 40.0 / 3.6
-  assert entry_lookahead_m(slow, 0.2, False) == lookahead_m(slow, 0.2, 0.65, 18.0)
-  assert entry_lookahead_m(fast, 0.2, True) == lookahead_m(fast, 0.2, 0.65, 18.0)
+  assert entry_lookahead_m(slow, 0.2, False) == lookahead_m(slow, 0.2)
   assert entry_lookahead_m(fast, 0.2, False) == lookahead_m(fast, 0.2)
+  assert entry_lookahead_m(slow, 0.2, True) == lookahead_m(slow, 0.2, 0.3, 18.0)
+  assert entry_lookahead_m(fast, 0.2, True) == lookahead_m(fast, 0.2, 0.65, 18.0)
+  lead = 0.3 + 0.5 * (0.65 - 0.3)
+  assert entry_lookahead_m(mid, 0.2, True) == lookahead_m(mid, 0.2, lead, 18.0)
   assert entry_lookahead_m(fast, 0.2, True) <= 18.0
+
+
+def _arc_route(radius, angle_deg, lead=24.0, tail=24.0):
+  xs = [0.0]
+  ys = [0.0]
+  x = 0.0
+  while x + 1.0 < lead:
+    x += 1.0
+    xs.append(x)
+    ys.append(0.0)
+  steps = max(24, int(radius * math.radians(angle_deg) / 0.5))
+  for i in range(1, steps + 1):
+    ang = math.radians(angle_deg) * i / steps
+    xs.append(lead + radius * math.sin(ang))
+    ys.append(-radius * (1.0 - math.cos(ang)))
+  heading = math.radians(angle_deg)
+  end_x, end_y = xs[-1], ys[-1]
+  for i in range(1, int(tail) + 1):
+    xs.append(end_x + i * math.cos(heading))
+    ys.append(end_y - i * math.sin(heading))
+  return RouteCurvatureProfile.from_local_xy(xs, ys)
+
+
+def _drive_arc(profile, speed_kph, seconds):
+  assist, _ = _assist_on_corner()
+  _place(assist, profile, float(profile.s[0]))
+  v = speed_kph / 3.6
+  x = float(profile.x[0])
+  y = float(profile.y[0])
+  bearing = math.degrees(math.atan2(profile.x[1] - profile.x[0], profile.y[1] - profile.y[0])) % 360.0
+  start_bearing = bearing
+  kappa = 0.0
+  feature = profile.features[0]
+  for _ in range(int(seconds / DT_CTRL)):
+    s_true, _xtrack = profile.project((x, y), 0.0, float(profile.s[-1]))
+    _place(assist, profile, s_true)
+    dist = max(-2.0, feature[0] - s_true)
+    cmd = assist.update(0.0, _cs(speed_kph), _MapSM(distance=dist, modifier='right'),
+                        kappa, _VM(), _lp(), 0.2, True)
+    kappa += (cmd - kappa) * (DT_CTRL / 0.3)
+    bearing = (bearing + math.degrees(v * kappa * DT_CTRL)) % 360.0
+    x += v * math.sin(math.radians(bearing)) * DT_CTRL
+    y += v * math.cos(math.radians(bearing)) * DT_CTRL
+  return (bearing - start_bearing) % 360.0
+
+
+def test_low_speed_arcs_still_turn_when_model_is_straight():
+  for radius in (7.0, 10.0, 14.0):
+    profile = _arc_route(radius, 90.0)
+    for speed in (10.0, 14.0):
+      turned = _drive_arc(profile, speed, 18.0 if radius < 12.0 else 22.0)
+      assert turned >= 85.0, f'radius {radius} at {speed} km/h turned {turned:.1f}'
+
+
+def test_curve_crossing_guard_speed_stays_assisted():
+  profile = _arc_route(18.0, 45.0, lead=30.0, tail=20.0)
+  feature = profile.features[0]
+  assist, _ = _assist_on_corner()
+  s = feature[0] - 4.0
+  assisted_past_guard = False
+  reached_end = False
+  while s <= feature[1]:
+    speed = 22.0 if s < 0.5 * (feature[0] + feature[1]) else 27.0
+    _place(assist, profile, s)
+    assist.update(0.0, _cs(speed), _MapSM(distance=max(0.0, feature[0] - s), modifier='right'),
+                  0.0, _VM(), _lp(), 0.2, True)
+    if speed > 25.0:
+      assert assist.debug.mode == 'assist', f'dropped at s={s:.1f} speed={speed}'
+      assisted_past_guard = True
+    if s >= feature[1] - 0.5:
+      reached_end = assist.debug.mode == 'assist'
+    s += (speed / 3.6) * DT_CTRL
+  assert assisted_past_guard and reached_end
 
 
 def test_replay_trn_requires_log_dir(monkeypatch):

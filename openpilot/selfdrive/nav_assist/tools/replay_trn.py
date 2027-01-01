@@ -7,7 +7,10 @@ windows.json is a list of objects:
   {"name": "exit", "route": "segment-id", "start": 12.0, "end": 18.5, "diag": false, "torque": false}
 
 start/end are logMonoTime seconds, or nanoseconds when the value is above 1e12.
-A wall time is an ISO-8601 string. The route string only selects files under NAV_REPLAY_DIR.
+A wall time is an ISO-8601 string, converted with gpsLocationExternal.unixTimestampMillis.
+The route string only selects files under NAV_REPLAY_DIR.
+
+Needs the same packages openpilot.tools.lib.logreader imports: pycapnp, tqdm, zstandard.
 """
 from __future__ import annotations
 
@@ -63,6 +66,7 @@ def _load_old_assist():
   handle.close()
   spec = importlib.util.spec_from_file_location('nav_assist_old_trn_assist', handle.name)
   module = importlib.util.module_from_spec(spec)
+  sys.modules[spec.name] = module
   spec.loader.exec_module(module)
   return module.NavTurnAssist
 
@@ -136,19 +140,22 @@ def _feature_start(assist):
   return None if feature is None else float(feature[0])
 
 
-def _replay_window(paths, window, assist_cls, vm_from_cp):
+def _replay_window(paths, window, assist_cls, vm_from_cp, path_steer_cls):
   from openpilot.tools.lib.logreader import LogReader
 
   assist = assist_cls(_Params(), SimpleNamespace(brand='hyundai'))
+  path_steer = path_steer_cls()
   sm = _SM()
   cp = None
   vm = None
   lp = SimpleNamespace(angleOffsetDeg=0.0, roll=0.0)
   lat_delay = 0.2
   cs = None
+  model = None
   k_in = 0.0
   curvature = 0.0
   active = False
+  wall_offset = None
   kind_s, start = _parse_time(window['start'])
   _kind_e, end = _parse_time(window['end'])
   max_delta = 0.0
@@ -158,13 +165,19 @@ def _replay_window(paths, window, assist_cls, vm_from_cp):
   straight_since = None
   last_torque = 'torque=absent'
   diag = None
+  frames = 0
   for path in paths:
     for msg in LogReader(str(path)):
       mono = msg.logMonoTime * 1e-9
-      stamp = mono
-      if kind_s == 'wall':
-        stamp = getattr(msg, 'wallTimeNanos', 0) * 1e-9 or mono
       which = msg.which()
+      if which == 'gpsLocationExternal':
+        unix_ms = int(getattr(msg.gpsLocationExternal, 'unixTimestampMillis', 0) or 0)
+        if unix_ms > 0:
+          wall_offset = unix_ms / 1000.0 - mono
+        sm.put('gpsLocationExternal', msg.gpsLocationExternal, msg.logMonoTime)
+      stamp = mono
+      if kind_s == 'wall' and wall_offset is not None:
+        stamp = mono + wall_offset
       if which == 'carParams':
         cp = msg.carParams
         vm = vm_from_cp(cp)
@@ -179,27 +192,34 @@ def _replay_window(paths, window, assist_cls, vm_from_cp):
         last_torque = _torque_bits(msg.controlsState)
         sm.put('controlsState', msg.controlsState, msg.logMonoTime)
       elif which == 'modelV2':
-        k_in = float(msg.modelV2.action.desiredCurvature)
-        sm.put('modelV2', msg.modelV2, msg.logMonoTime)
+        model = msg.modelV2
+        sm.put('modelV2', model, msg.logMonoTime)
+        action = float(model.action.desiredCurvature)
+        if active and cs is not None:
+          k_in = float(path_steer.blend(model, float(cs.vEgo), action, True))
+        else:
+          k_in = action
       elif which == 'navInstruction':
         sm.put('navInstruction', msg.navInstruction, msg.logMonoTime)
       elif which == 'navRoute':
         sm.put('navRoute', msg.navRoute, msg.logMonoTime)
-      elif which in ('gpsLocation', 'gpsLocationExternal'):
-        sm.put(which, getattr(msg, which), msg.logMonoTime)
-      elif which == 'liveParameters':
-        lp = msg.liveParameters
+      elif which == 'gpsLocation':
+        sm.put('gpsLocation', msg.gpsLocation, msg.logMonoTime)
+      elif which == 'vehicleParameters':
+        lp = msg.vehicleParameters
       elif which == 'lateralDelay':
         lat_delay = float(msg.lateralDelay.lateralDelay)
       if which != 'carState' or cs is None or vm is None:
         continue
-      if stamp < start or stamp > end:
-        if stamp > end:
-          break
-        # Keep feeding route and GPS before the window so localization can settle.
-      k_out = float(assist.update(k_in, cs, sm, curvature, vm, lp, lat_delay, active))
-      if stamp < start or stamp > end:
+      if kind_s == 'wall' and wall_offset is None:
+        k_out = float(assist.update(k_in, cs, sm, curvature, vm, lp, lat_delay, active))
         continue
+      if stamp > end:
+        break
+      k_out = float(assist.update(k_in, cs, sm, curvature, vm, lp, lat_delay, active))
+      if stamp < start:
+        continue
+      frames += 1
       max_delta = max(max_delta, abs(k_out - k_in))
       if assist.debug.mode == 'assist' and abs(k_out - k_in) > 1e-4:
         engaged = True
@@ -219,6 +239,7 @@ def _replay_window(paths, window, assist_cls, vm_from_cp):
           bool(assist._est.available),
         )
   return {
+    'frames': frames,
     'max_delta': max_delta,
     'engaged': engaged,
     'dpsi': dpsi,
@@ -252,7 +273,7 @@ def main() -> int:
   if not root:
     print('NAV_REPLAY_DIR is not set', file=sys.stderr)
     return 2
-  from openpilot.common.realtime import DT_CTRL  # noqa: F401  ensures the package imports
+  from openpilot.selfdrive.controls.lib.drive_helpers import PathSteerHelper
   from openpilot.selfdrive.nav_assist.turn.assist import NavTurnAssist
   from opendbc.car.vehicle_model import VehicleModel
 
@@ -261,10 +282,13 @@ def main() -> int:
   for window in windows:
     paths = _rlogs(Path(root), str(window['route']))
     if not paths:
-      print(f"{window['name']} missing-log")
-      continue
-    old = _replay_window(paths, window, old_cls, VehicleModel)
-    new = _replay_window(paths, window, NavTurnAssist, VehicleModel)
+      print(f"{window['name']}: no rlog matched", file=sys.stderr)
+      return 1
+    old = _replay_window(paths, window, old_cls, VehicleModel, PathSteerHelper)
+    new = _replay_window(paths, window, NavTurnAssist, VehicleModel, PathSteerHelper)
+    if old['frames'] == 0 or new['frames'] == 0:
+      print(f"{window['name']}: window has 0 frames", file=sys.stderr)
+      return 1
     _print_result('old', window, old)
     _print_result('new', window, new)
   return 0

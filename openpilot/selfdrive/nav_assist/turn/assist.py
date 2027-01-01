@@ -93,7 +93,9 @@ RAMP_LOOP_DPSI_DEG = 60.0
 RAMP_LOOP_K_IN = 0.004
 NEW_ENGAGE_FRAC = 0.25
 NEW_ENGAGE_ACCEL = 2.7
-FEATURE_TAIL_M = 2.0
+FEATURE_TAIL_M = 10.0
+EXIT_TAIL_M = 2.0
+EXIT_HEADING_RAD = math.radians(2.0)
 FEATURE_HANDOVER_M = 10.0
 EXIT_K_IN = 0.005
 EXIT_FADE_S = 0.15
@@ -141,10 +143,11 @@ def lookahead_m(v_ego: float, lat_delay: float, lead_s: float = 0.3, cap_m: floa
 
 
 def entry_lookahead_m(v_ego: float, lat_delay: float, nav_confirmed: bool) -> float:
-  """Longer lead at or below 25 km/h, or once the same-direction nav turn is confirmed."""
-  if float(v_ego) * 3.6 <= GUARD_KPH or nav_confirmed:
-    return lookahead_m(v_ego, lat_delay, 0.65, 18.0)
-  return lookahead_m(v_ego, lat_delay)
+  """Longer lead only after the same-direction nav turn is confirmed."""
+  if not nav_confirmed:
+    return lookahead_m(v_ego, lat_delay)
+  lead = float(np.interp(float(v_ego) * 3.6, [20.0, GUARD_KPH], [0.3, 0.65]))
+  return lookahead_m(v_ego, lat_delay, lead, 18.0)
 
 
 def above_guard_speed(v_ego: float) -> bool:
@@ -176,10 +179,11 @@ def ramp_loop_allows(dpsi: float, sign: int, k_in: float) -> bool:
 def feature_peak_kappa(profile: RouteCurvatureProfile, start: float, end: float) -> float:
   if len(profile.s) == 0:
     return 0.0
-  mask = (profile.s >= float(start)) & (profile.s <= float(end))
-  if not np.any(mask):
+  i0 = int(np.searchsorted(profile.s, float(start), side='left'))
+  i1 = int(np.searchsorted(profile.s, float(end), side='right'))
+  if i0 >= i1:
     return 0.0
-  return float(np.max(np.abs(profile.kappa[mask])))
+  return float(np.max(np.abs(profile.kappa[i0:i1])))
 
 
 def new_engagement_floor(v_ego: float, peak_kappa: float) -> float:
@@ -1452,8 +1456,7 @@ class NavTurnAssist:
     except (TypeError, ValueError, AttributeError):
       return None
     key = (round(start, 1), round(end, 1), sign)
-    if above_guard_speed(v_ego):
-      self._nav_turn_confirmed(sm, CS, feature, key)
+    self._nav_turn_confirmed(sm, CS, feature, key)
     la = self._lookahead(v_ego, key=key)
     if not (start - max(la, 5.0) - 5.0 <= self._est.s_est <= end + FEATURE_TAIL_M):
       self._leave_feature()
@@ -1593,7 +1596,7 @@ class NavTurnAssist:
 
   def _nav_target(self, sign, CS, lat_delay) -> float:
     v_ego = float(CS.vEgo)
-    la = self._lookahead(v_ego, lat_delay, key=self._nav_confirmed_key)
+    la = self._lookahead(v_ego, lat_delay, key=self._feature_key)
     profile = self._route.profile
     k_ff = profile.kappa_at(self._est.s_est + la)
     if self._psi_entry is None:
@@ -1656,6 +1659,12 @@ class NavTurnAssist:
       v_ego = float(CS.vEgo)
     except (TypeError, ValueError, AttributeError):
       return False
+    profile = self._route.profile
+    entry = self._psi_entry if self._psi_entry is not None else profile.psi_at(self._est.s_est)
+    if sign * (profile.psi_at(end) - entry - self._psi_ego) > EXIT_HEADING_RAD:
+      return False
+    if self._est.s_est > end + EXIT_TAIL_M:
+      return True
     la = self._lookahead(v_ego, key=(round(feature[0], 1), round(end, 1), sign))
     return self._est.s_est + la >= end and sign * float(k_in) <= EXIT_K_IN
 
