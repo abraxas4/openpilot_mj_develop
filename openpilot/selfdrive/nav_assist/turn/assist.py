@@ -93,6 +93,10 @@ RAMP_LOOP_DPSI_DEG = 60.0
 RAMP_LOOP_K_IN = 0.004
 NEW_ENGAGE_FRAC = 0.25
 NEW_ENGAGE_ACCEL = 2.7
+FEATURE_TAIL_M = 2.0
+FEATURE_HANDOVER_M = 10.0
+EXIT_K_IN = 0.005
+EXIT_FADE_S = 0.15
 
 _A_ALLOW_KPH = np.array([0.0, 20.0, 40.0, 60.0, 80.0])
 _A_ALLOW = np.array([4.0, 4.0, 3.5, 3.0, 2.5])
@@ -897,18 +901,21 @@ class AlongTrackEstimator:
     if feature is None:
       return False
     start, end, _sign, _dpsi = feature
-    return start - 12.0 <= self.s_est <= end + 10.0
+    return start - 12.0 <= self.s_est <= end + FEATURE_TAIL_M
 
 
 def _next_feature(profile: RouteCurvatureProfile, s_est: float):
   ends = profile.feature_ends
   if len(ends) == 0:
     return None
-  i = bisect.bisect_left(ends, s_est - 10.0)
+  i = bisect.bisect_left(ends, s_est - FEATURE_TAIL_M)
   note_work(1)
   if i >= len(profile.features):
     return None
-  return profile.features[i]
+  feature = profile.features[i]
+  if i + 1 < len(profile.features) and s_est >= feature[1] and s_est >= profile.features[i + 1][0] - FEATURE_HANDOVER_M:
+    return profile.features[i + 1]
+  return feature
 
 
 class DriverIntent:
@@ -1217,7 +1224,9 @@ class NavTurnAssist:
     self._last_mode = 'pass'
     self._fade = 0.0
     self._fade_delta = 0.0
+    self._fade_span = RAMP_DOWN_S
     self._lat_delay = 0.3
+    self._cancel_logged = set()
     self.debug = NavTurnDebug()
 
   def update(self, k_in, CS, sm, curvature, VM, lp, lat_delay, active) -> float:
@@ -1240,6 +1249,9 @@ class NavTurnAssist:
     if not self._can_assist(CS, sm, active):
       return self._release(k_in, 'pass')
     feature = self._active_feature(CS, sm, k_in)
+    if feature is not None and self._exit_ready(feature, k_in, CS):
+      feature = None
+      self._fade_span = EXIT_FADE_S
     maneuver_dir = self._maneuver_direction(CS, sm)
     k_out = k_in
     k_nav = 0.0
@@ -1250,6 +1262,7 @@ class NavTurnAssist:
       k_out = self._blend(k_in, k_nav, sign, CS)
       self._fade = 1.0
       self._fade_delta = k_out - k_in
+      self._fade_span = RAMP_DOWN_S
     else:
       # No active feature: ramp the blend weight down so the next curve ramps in again.
       self._w = max(0.0, self._w - DT_CTRL / RAMP_DOWN_S)
@@ -1282,6 +1295,8 @@ class NavTurnAssist:
     self._cancelled.clear()
     self._ramp_latched.clear()
     self._nav_confirmed_key = None
+    self._cancel_logged.clear()
+    self._fade_span = RAMP_DOWN_S
 
   def fail_fade(self, k_in: float) -> float:
     """Used after an exception: keep fading the last assist delta."""
@@ -1360,7 +1375,7 @@ class NavTurnAssist:
       return None
     start, end, _sign, _dpsi = feature
     la = lookahead_m(v_ego, self._lat_delay)
-    if start - max(la, 5.0) - 5.0 <= self._est.s_est <= end + 10.0:
+    if start - max(la, 5.0) - 5.0 <= self._est.s_est <= end + FEATURE_TAIL_M:
       return feature
     return None
 
@@ -1430,7 +1445,7 @@ class NavTurnAssist:
     except (TypeError, ValueError, AttributeError):
       return None
     la = lookahead_m(v_ego, self._lat_delay)
-    if not (start - max(la, 5.0) - 5.0 <= self._est.s_est <= end + 10.0):
+    if not (start - max(la, 5.0) - 5.0 <= self._est.s_est <= end + FEATURE_TAIL_M):
       self._leave_feature()
       return None
     key = (round(start, 1), round(end, 1), sign)
@@ -1613,16 +1628,27 @@ class NavTurnAssist:
     if sign != 0 and self._intent.direction == -sign:
       if self._intent.opposite_cancel(sign, torque) and self._feature_key is not None:
         self._cancelled.add(self._feature_key)
-        self._log('cancel', 'opposite', 0.0, CS)
+        if self._feature_key not in self._cancel_logged:
+          self._cancel_logged.add(self._feature_key)
+          self._log('cancel', 'opposite', 0.0, CS)
       return k_drv
     if sign == 0:
       return self._intent.direction * max(self._intent.direction * k_in, self._intent.direction * k_drv)
     return k_out
 
+  def _exit_ready(self, feature, k_in: float, CS) -> bool:
+    _start, end, sign, _dpsi = feature
+    try:
+      v_ego = float(CS.vEgo)
+    except (TypeError, ValueError, AttributeError):
+      return False
+    la = lookahead_m(v_ego, self._lat_delay)
+    return self._est.s_est + la >= end and sign * float(k_in) <= EXIT_K_IN
+
   def _fade_out(self, k_in: float) -> float:
     if self._fade <= 0.0:
       return k_in
-    self._fade = max(0.0, self._fade - DT_CTRL / RAMP_DOWN_S)
+    self._fade = max(0.0, self._fade - DT_CTRL / self._fade_span)
     return k_in + self._fade * self._fade_delta
 
   def _release(self, k_in: float, mode: str) -> float:

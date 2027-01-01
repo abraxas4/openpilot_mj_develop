@@ -125,6 +125,55 @@ def test_low_speed_curve_assist_unchanged_without_nav_turn():
   assert peak > 0.02
 
 
+def _s_curve():
+  xs = list(np.arange(0.0, 40.0, 2.0))
+  ys = [0.0] * len(xs)
+  for d in np.arange(2.0, 30.0, 2.0):
+    xs.append(40.0)
+    ys.append(-d)
+  for d in np.arange(2.0, 40.0, 2.0):
+    xs.append(40.0 + d)
+    ys.append(-30.0)
+  return RouteCurvatureProfile.from_local_xy(xs, ys)
+
+
+def test_s_curve_hands_over_within_10m_of_next_start():
+  from openpilot.selfdrive.nav_assist.turn.assist import _next_feature
+  profile = _s_curve()
+  assert len(profile.features) >= 2
+  first, second = profile.features[0], profile.features[1]
+  assert second[0] - first[1] <= 12.0
+  # Previous feature has ended and the next start is within 10 m.
+  s_est = max(first[1], second[0] - 10.0)
+  assert _next_feature(profile, s_est) == second
+  assist, _ = _assist_on_corner()
+  _place(assist, profile, s_est)
+  assist.update(0.0, _cs(14.0), _MapSM(distance=second[0] - s_est, modifier='left'),
+                0.0, _VM(), _lp(), 0.2, True)
+  assert assist.debug.feature == second[2]
+
+
+def test_exit_releases_within_0_2s_when_model_is_straight():
+  assist, profile = _assist_on_corner()
+  feature = profile.features[0]
+  _place(assist, profile, 0.5 * (feature[0] + feature[1]))
+  cs = _cs(14.0)
+  held = 0.0
+  for _ in range(60):
+    held = assist.update(0.0, cs, _MapSM(distance=4.0), 0.0, _VM(), _lp(), 0.2, True)
+  assert held > 0.02
+  from openpilot.selfdrive.nav_assist.turn.assist import lookahead_m
+  la = lookahead_m(14.0 / 3.6, 0.2)
+  _place(assist, profile, feature[1] - la + 0.05)
+  released_at = None
+  for step in range(int(0.25 / DT_CTRL)):
+    out = assist.update(0.004, cs, _MapSM(distance=-1.0), 0.004, _VM(), _lp(), 0.2, True)
+    if abs(out - 0.004) < 1e-4:
+      released_at = (step + 1) * DT_CTRL
+      break
+  assert released_at is not None and released_at <= 0.2
+
+
 def test_uturn_arrow_points_left():
   assert maneuver_arrow_flip('uturn') == -1
   assert maneuver_arrow_flip('left') == -1
