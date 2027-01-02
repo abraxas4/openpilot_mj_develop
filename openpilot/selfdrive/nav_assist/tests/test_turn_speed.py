@@ -83,8 +83,11 @@ def test_turn_cap_requires_matching_blinker_and_gas_cancels():
   assert capper.cap(_sm(blinker=True)) is not None
   gas = TurnSpeedCap(_Params(True), clock=lambda: 5.0)
   assert gas.cap(_sm(gas=True)) is None
-  # Same turn stays cancelled after the pedal is released.
-  assert gas.cap(_sm(gas=False)) is None
+  # Same turn stays cancelled after the pedal is released, including after the
+  # remaining distance crosses a 20 m bucket.
+  assert gas.cap(_sm(gas=False, dist=90.0)) is None
+  assert gas.cap(_sm(gas=False, dist=70.0)) is None
+  assert gas.cap(_sm(gas=False, dist=50.0)) is None
 
 
 def test_switch_off_and_hook_only_lower():
@@ -115,6 +118,28 @@ def test_straight_model_path_does_not_brake():
   sm = _sm(v_kph=90.0, blinker=False)
   sm['modelV2'] = straight
   assert capper.cap(sm) is None
+
+
+def test_fifty_kph_approach_reaches_turn_speed():
+  clock = {'t': 5.0}
+  capper = TurnSpeedCap(_Params(True), clock=lambda: clock['t'])
+  v = 50.0 / 3.6
+  dist = 160.0
+  dt = 0.05
+  at_entry = None
+  while dist > 0.0 and clock['t'] < 45.0:
+    sm = _sm(v_kph=v * 3.6, dist=dist, blinker=True)
+    sm.logMonoTime = {'navInstruction': int(clock['t'] * 1e9), 'carState': int(clock['t'] * 1e9)}
+    cap = capper.cap(sm)
+    accel = 0.3 if cap is None else min(0.3, cap)
+    v = max(0.0, v + accel * dt)
+    dist -= v * dt
+    clock['t'] += dt
+    if at_entry is None and dist <= 45.0:
+      at_entry = v * 3.6
+  assert at_entry is not None
+  assert 16.0 <= at_entry <= 20.0
+  assert v * 3.6 <= 18.5
 
 
 def test_map_curve_cap_removed():

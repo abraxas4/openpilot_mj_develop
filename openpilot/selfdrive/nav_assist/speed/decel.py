@@ -9,7 +9,9 @@ from openpilot.selfdrive.nav_assist.common.maneuver import turn_direction
 
 TOGGLE_PARAM = 'NavTurnSpeedEnabled'
 TARGET_TURN_MS = 17.5 / 3.6
-TURN_DECEL_MIN = -1.2
+TURN_DECEL_MIN = -1.3
+TURN_ENTRY_M = 45.0
+TURN_JERK = 1.0
 CURVE_LAT_ACCEL = 1.4
 STRAIGHT_K = 0.002
 CURVE_SMOOTH = 0.25
@@ -94,11 +96,15 @@ def smooth_curve_cap(prev: float | None, raw: float | None) -> float | None:
 
 
 def turn_accel_cap(v_ego: float, distance_m: float, begin_m: float, target_ms: float = TARGET_TURN_MS) -> float | None:
+  """Slow so the car is at the turn speed by 45 m before the nav point."""
   if distance_m > begin_m or distance_m < -5.0:
     return None
   if v_ego <= target_ms:
     return None
-  accel = required_accel(v_ego, target_ms, max(distance_m, 1.0))
+  remain = float(distance_m) - TURN_ENTRY_M
+  if remain <= 1.0:
+    return TURN_DECEL_MIN
+  accel = required_accel(v_ego, target_ms, remain)
   return max(accel, TURN_DECEL_MIN)
 
 
@@ -114,6 +120,8 @@ class TurnSpeedCap:
     self._failed_logged = False
     self._cancel_key = None
     self._curve_cap = None
+    self._turn_cap_prev = None
+    self._cap_t = None
 
   def cap(self, sm) -> float | None:
     if self._latched:
@@ -133,6 +141,8 @@ class TurnSpeedCap:
     if not self._enabled:
       self._cancel_key = None
       self._curve_cap = None
+      self._turn_cap_prev = None
+      self._cap_t = None
       return None
     cs = sm['carState']
     v_ego = float(cs.vEgo)
@@ -140,12 +150,26 @@ class TurnSpeedCap:
     self._curve_cap = smooth_curve_cap(self._curve_cap, model_curve_cap(sm['modelV2'], v_ego))
     if self._curve_cap is not None:
       caps.append(self._curve_cap)
-    turn = self._turn_cap(sm, cs, v_ego, now)
+    turn = self._jerk_limit(self._turn_cap(sm, cs, v_ego, now), now)
     if turn is not None:
       caps.append(turn)
     if not caps:
       return None
     return min(caps)
+
+  def _jerk_limit(self, raw: float | None, now: float) -> float | None:
+    dt = 0.05 if self._cap_t is None else max(0.01, min(0.2, now - self._cap_t))
+    self._cap_t = now
+    if raw is None:
+      self._turn_cap_prev = None
+      return None
+    if self._turn_cap_prev is None:
+      # Do not jump straight to the floor on the first frame.
+      limited = max(raw, -TURN_JERK * dt)
+    else:
+      limited = max(raw, self._turn_cap_prev - TURN_JERK * dt)
+    self._turn_cap_prev = limited
+    return limited
 
   def _turn_cap(self, sm, cs, v_ego, now) -> float | None:
     instr, sent, key = self._read_nav(sm, now)
@@ -175,7 +199,7 @@ class TurnSpeedCap:
       sent = float(sm.logMonoTime['navInstruction']) * 1e-9
       if now - sent > NAV_STALE_S:
         return None, 0.0, None
-      key = (getattr(instr, 'maneuverType', ''), getattr(instr, 'maneuverModifier', ''), round(float(instr.maneuverDistance) / 20.0))
+      key = (getattr(instr, 'maneuverType', ''), getattr(instr, 'maneuverModifier', ''))
       return instr, sent, key
     except (KeyError, TypeError, AttributeError, ValueError):
       pass
@@ -190,7 +214,7 @@ class TurnSpeedCap:
       sent = float(nav_sm.logMonoTime['navInstruction']) * 1e-9
       if now - sent > NAV_STALE_S:
         return None, 0.0, None
-      key = (getattr(instr, 'maneuverType', ''), getattr(instr, 'maneuverModifier', ''), round(float(instr.maneuverDistance) / 20.0))
+      key = (getattr(instr, 'maneuverType', ''), getattr(instr, 'maneuverModifier', ''))
       return instr, sent, key
     except Exception:
       return None, 0.0, None
