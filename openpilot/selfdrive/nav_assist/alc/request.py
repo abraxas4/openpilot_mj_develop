@@ -14,10 +14,16 @@ class LaneChangeRequest:
   direction: int = LaneChangeDirection.none
   nudgeless: bool = False
   abort: bool = False
+  # Real blinker stays the blinker source. This flag only skips the torque nudge.
+  real_blinker_nudgeless: bool = False
+  # None keeps LANE_CHANGE_SPEED_MIN. A value lowers the start speed for this request.
+  min_speed: float | None = None
 
   def resolve(self, carstate):
     """(carstate_view, nudgeless). Real blinkers always win. The view is never published."""
-    if self.direction == LaneChangeDirection.none or carstate.leftBlinker or carstate.rightBlinker:
+    if carstate.leftBlinker or carstate.rightBlinker:
+      return carstate, bool(self.real_blinker_nudgeless)
+    if self.direction == LaneChangeDirection.none:
       return carstate, False
     return _VirtualBlinkerView(carstate, self.direction), self.nudgeless
 

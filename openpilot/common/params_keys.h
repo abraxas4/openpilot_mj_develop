@@ -103,6 +103,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"AutoLaneChangeEnabled", {CLEAR_ON_MANAGER_START, BOOL, "0"}},
     {"NavTurnAssistEnabled", {PERSISTENT, BOOL, "1"}},  // nav turn/ramp steering assist; default ON
     {"NavBlinkerYieldEnabled", {PERSISTENT, BOOL, "1"}},  // low-speed blinker yield; default ON
+    {"NavBlinkerLaneChangeEnabled", {PERSISTENT, BOOL, "1"}},  // driver-blinker nudgeless lane change; default ON
     {"NetworkMetered", {PERSISTENT, BOOL}},
     {"ObdMultiplexingChanged", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION | CLEAR_ON_OFFROAD_TRANSITION, BOOL}},
     {"ObdMultiplexingEnabled", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION | CLEAR_ON_OFFROAD_TRANSITION, BOOL}},
