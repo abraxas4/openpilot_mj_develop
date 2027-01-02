@@ -103,6 +103,30 @@ def test_fade_below_18_and_switch_off():
   assert on.apply(-1.5, _sm(pitch=-0.03), None) == -1.5
 
 
+def test_coast_disabled_in_nav_maneuver_zone():
+  coast = CoastCap(_Params(True), clock=lambda: 5.0, dt=DT_MDL)
+  lead = SimpleNamespace(present=True, vRel=-3.0, dRel=15.0)
+  sm = _sm(v_kph=16.0, lead=lead, model=_model(prob=0.1, accel=-0.6, v=16.0 / 3.6, v_later=2.0), v_cruise=16.0)
+  instr = SimpleNamespace(maneuverType='turn', maneuverModifier='right', maneuverDistance=80.0)
+
+  class SM(dict):
+    logMonoTime = {'navInstruction': 5_000_000_000, 'carState': 5_000_000_000}
+
+  blocked = SM(sm)
+  blocked['navInstruction'] = instr
+  for _ in range(int(1.0 / DT_MDL)):
+    assert coast.cap(blocked) is None
+  assert not coast._active
+  # Outside the zone, the same closing lead may still coast.
+  far = SM(sm)
+  far['navInstruction'] = SimpleNamespace(maneuverType='turn', maneuverModifier='right', maneuverDistance=220.0)
+  cap = None
+  for _ in range(int(0.5 / DT_MDL)):
+    cap = coast.cap(far)
+  assert coast._active
+  assert cap is not None and cap < 0.0
+
+
 def test_missing_gas_press_probs_releases_coast():
   coast = CoastCap(_Params(True), clock=lambda: 1.0, dt=DT_MDL)
   lead = SimpleNamespace(present=True, vRel=-3.0, dRel=15.0)

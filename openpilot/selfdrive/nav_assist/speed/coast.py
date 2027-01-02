@@ -27,6 +27,12 @@ GAS_PRESS_INDEX = 1
 DOWNHILL_SLOPE = -0.02
 DOWNHILL_SPEED_FRAC = 0.80
 PARAM_CACHE_S = 1.0
+MANEUVER_ZONE_M = 150.0
+MANEUVER_PAST_M = -15.0
+TURN_STEER_DEG = 20.0
+TURN_CURVATURE = 0.015
+TURN_HOLD_AFTER_S = 2.0
+NAV_STALE_S = 2.5
 # Former speed-dependent accel limits, km/h -> m/s^2.
 _ACCEL_BP = (0.0, 36.0, 90.0, 144.0)
 _ACCEL_MAX = (1.6, 1.2, 0.8, 0.6)
@@ -113,11 +119,30 @@ def map_signal_coast_cap(*_args, **_kwargs):
   return None
 
 
+def vehicle_turning(cs) -> bool:
+  try:
+    if abs(float(getattr(cs, 'steeringAngleDeg', 0.0))) >= TURN_STEER_DEG:
+      return True
+  except (TypeError, ValueError):
+    pass
+  try:
+    v_ego = float(cs.vEgo)
+    yaw = float(cs.yawRate)
+    if v_ego > 0.5 and abs(yaw / v_ego) >= TURN_CURVATURE:
+      return True
+  except (AttributeError, TypeError, ValueError):
+    pass
+  return False
+
+
 class CoastCap:
-  def __init__(self, params, *, clock=time.monotonic, dt=DT_MDL):
+  def __init__(self, params, *, clock=time.monotonic, dt=DT_MDL, nav_sm_factory=None):
     self._params = params
     self._clock = clock
     self._dt = float(dt)
+    self._nav_sm_factory = nav_sm_factory
+    self._nav_sm = None
+    self._turn_block_until = -1e9
     self._enabled = False
     self._param_t = -1e9
     self._latched = False
@@ -153,6 +178,9 @@ class CoastCap:
     cs = sm['carState']
     v_ego = float(cs.vEgo)
     v_kph = v_ego * 3.6
+    if self._coast_blocked(sm, cs, now):
+      self._reset()
+      return None
     model = sm['modelV2']
     want = self._coast_wanted(sm, cs, model, v_ego)
     self._update_hysteresis(want)
@@ -178,6 +206,54 @@ class CoastCap:
       target = max(target, COAST_FLOOR) if target < 0.0 else target
 
     return self._release(target)
+
+  def _coast_blocked(self, sm, cs, now: float) -> bool:
+    turning = vehicle_turning(cs)
+    if turning:
+      self._turn_block_until = now + TURN_HOLD_AFTER_S
+      return True
+    if now <= self._turn_block_until:
+      return True
+    instr, sent = self._read_nav(sm, now)
+    if instr is None:
+      return False
+    try:
+      from openpilot.selfdrive.nav_assist.common.maneuver import turn_direction
+      direction = turn_direction(getattr(instr, 'maneuverType', ''), getattr(instr, 'maneuverModifier', ''))
+      if direction == 0:
+        return False
+      dist = float(instr.maneuverDistance) - float(cs.vEgo) * max(0.0, now - sent)
+    except (TypeError, ValueError, AttributeError):
+      return False
+    return MANEUVER_PAST_M <= dist <= MANEUVER_ZONE_M
+
+  def _read_nav(self, sm, now):
+    try:
+      instr = sm['navInstruction']
+      sent = float(sm.logMonoTime['navInstruction']) * 1e-9
+      if now - sent > NAV_STALE_S:
+        return None, 0.0
+      return instr, sent
+    except (KeyError, TypeError, AttributeError, ValueError):
+      pass
+    if self._nav_sm is None and self._nav_sm_factory is not None:
+      try:
+        self._nav_sm = self._nav_sm_factory()
+      except Exception:
+        self._nav_sm_factory = None
+    if self._nav_sm is None:
+      return None, 0.0
+    try:
+      self._nav_sm.update(0)
+      if not self._nav_sm.alive.get('navInstruction', False):
+        return None, 0.0
+      instr = self._nav_sm['navInstruction']
+      sent = float(self._nav_sm.logMonoTime['navInstruction']) * 1e-9
+      if now - sent > NAV_STALE_S:
+        return None, 0.0
+      return instr, sent
+    except Exception:
+      return None, 0.0
 
   def _coast_wanted(self, sm, cs, model, v_ego) -> bool:
     prob = gas_press_prob(model)

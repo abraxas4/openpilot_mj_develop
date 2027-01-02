@@ -13,7 +13,7 @@ class NavLongitudinalHook:
   def __init__(self, params=None):
     self._params = params if params is not None else Params()
     self._speed = TurnSpeedCap(self._params, nav_sm_factory=self._nav_factory)
-    self._coast = CoastCap(self._params)
+    self._coast = CoastCap(self._params, nav_sm_factory=self._nav_factory)
     self._latched = False
     self._failed_logged = False
 
