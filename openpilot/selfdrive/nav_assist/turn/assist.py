@@ -1676,8 +1676,11 @@ class NavTurnAssist:
       dist -= v_ego * max(0.0, now - sent)
     except (KeyError, TypeError, AttributeError, ValueError):
       return 0
+    # 70 m only for a real turn whose direction matches one real blinker.
+    turn = turn_direction(getattr(instr, 'maneuverType', ''), getattr(instr, 'maneuverModifier', ''))
     window = maneuver_intent_window_m(
-      direction, bool(getattr(CS, 'leftBlinker', False)), bool(getattr(CS, 'rightBlinker', False)))
+      turn if turn == direction else 0,
+      bool(getattr(CS, 'leftBlinker', False)), bool(getattr(CS, 'rightBlinker', False)))
     if direction == 0 or not (-15.0 <= dist <= window) or v_ego > 60.0 / 3.6:
       return 0
     return direction

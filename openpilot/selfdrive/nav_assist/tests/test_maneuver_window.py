@@ -40,3 +40,11 @@ def test_no_blinker_keeps_40_m_window():
   assert assist._maneuver_direction(_cs(), _MapSM(distance=40.0, modifier='right')) == 1
   assert assist._maneuver_direction(_cs(), _MapSM(distance=40.1, modifier='right')) == 0
   assert assist._maneuver_direction(_cs(leftBlinker=True), _MapSM(distance=55.0, modifier='right')) == 0
+  assert assist._maneuver_direction(_cs(leftBlinker=True, rightBlinker=True), _MapSM(distance=55.0, modifier='right')) == 0
+
+
+def test_fork_does_not_widen_the_window():
+  assist = _assist()
+  sm = _MapSM(distance=55.0, mtype='fork', modifier='right')
+  assert assist._maneuver_direction(_cs(rightBlinker=True), sm) == 0
+  assert assist._maneuver_direction(_cs(), _MapSM(distance=40.0, mtype='fork', modifier='right')) != 0
