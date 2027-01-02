@@ -23,6 +23,9 @@ class CombinedLaneChangeController:
   def update(self, sm, model_v2, dh_state):
     alc_req = self._alc.update(sm, model_v2, dh_state)
     blink_req = self._blinker.update(sm, model_v2, dh_state)
+    # Opposite-blinker cancellation from nav ALC must survive every new switch.
+    if getattr(alc_req, 'abort', False):
+      return alc_req
     try:
       cs = sm['carState']
       real = bool(cs.leftBlinker) or bool(cs.rightBlinker)

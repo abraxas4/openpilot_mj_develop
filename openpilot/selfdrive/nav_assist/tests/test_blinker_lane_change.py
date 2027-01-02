@@ -160,6 +160,23 @@ def test_turn_distance_and_curve_helpers():
   assert not curving_toward_blinker(0.005, 1)
 
 
+def test_alc_abort_wins_even_with_blinker_switches_off():
+  class Alc:
+    def update(self, sm, model, state):
+      return LaneChangeRequest(abort=True)
+
+  class Blink:
+    def update(self, sm, model, state):
+      return LaneChangeRequest()
+
+  combo = CombinedLaneChangeController(Alc(), Blink())
+  # Opposite real blinker used to hide the ALC abort.
+  req = combo.update({'carState': _cs(leftBlinker=True, rightBlinker=False)}, _model(), LaneChangeState.laneChangeStarting)
+  assert req.abort is True
+  req = combo.update({'carState': _cs(leftBlinker=False, rightBlinker=False)}, _model(), LaneChangeState.laneChangeStarting)
+  assert req.abort is True
+
+
 def test_real_blinker_wins_over_alc():
   class Alc:
     def update(self, sm, model, state):
