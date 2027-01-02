@@ -10,6 +10,7 @@ from openpilot.common.realtime import DT_CTRL
 from openpilot.selfdrive.nav_assist.tests.nta_fixtures import _MapSM, _VM, _assist_on_corner
 from openpilot.selfdrive.nav_assist.turn.assist import (
   RouteCurvatureProfile, VISION_GAIN, _VISION_KPH, _VISION_MARGIN,
+  feature_peak_kappa, geometry_curvature_cap,
 )
 from openpilot.selfdrive.nav_assist.ui.panel import maneuver_arrow_flip, maneuver_arrow_shape
 
@@ -242,6 +243,25 @@ def _drive_arc(profile, speed_kph, seconds):
     x += v * math.sin(math.radians(bearing)) * DT_CTRL
     y += v * math.cos(math.radians(bearing)) * DT_CTRL
   return (bearing - start_bearing) % 360.0
+
+
+def test_trn_k_nav_capped_to_map_geometry_at_12_kph():
+  # A normal 90 deg intersection is a gentle arc, about 0.025-0.03 1/m.
+  profile = _arc_route(36.0, 90.0, lead=30.0, tail=24.0)
+  assert profile.features
+  feature = profile.features[0]
+  peak = feature_peak_kappa(profile, feature[0], feature[1])
+  assert 0.02 <= peak <= 0.04
+  assert geometry_curvature_cap(peak) <= 0.05
+  assist, _ = _assist_on_corner()
+  _place(assist, profile, float(feature[0]) + 1.0)
+  peak_nav = 0.0
+  for _ in range(120):
+    assist.update(0.0, _cs(12.0), _MapSM(distance=6.0), 0.0, _VM(), _lp(), 0.2, True)
+    peak_nav = max(peak_nav, abs(float(assist.debug.k_nav)))
+  assert 0.02 <= peak_nav <= 0.05
+  # The low-speed vision margin alone would have allowed a much larger command.
+  assert float(np.interp(12.0, _VISION_KPH, _VISION_MARGIN)) > 0.05
 
 
 def test_low_speed_arcs_still_turn_when_model_is_straight():

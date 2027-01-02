@@ -210,6 +210,14 @@ def ramp_loop_allows(dpsi: float, sign: int, k_in: float) -> bool:
   return abs(math.degrees(float(dpsi))) >= RAMP_LOOP_DPSI_DEG and int(sign) * float(k_in) >= RAMP_LOOP_K_IN
 
 
+def geometry_curvature_cap(peak_kappa: float) -> float:
+  """Cap map curvature to the turn geometry, independent of vehicle speed."""
+  peak = abs(float(peak_kappa))
+  if peak <= 0.0:
+    return 0.0
+  return float(min(KAPPA_VEHICLE_MAX, max(peak * 1.25, peak + 0.008)))
+
+
 def feature_peak_kappa(profile: RouteCurvatureProfile, start: float, end: float) -> float:
   if len(profile.s) == 0:
     return 0.0
@@ -1308,6 +1316,9 @@ class NavTurnAssist:
     if feature is not None:
       _start, _end, sign, _dpsi = feature
       k_nav = self._limit_nav(self._nav_target(sign, CS, lat_delay), k_in, feature, float(CS.vEgo))
+      peak = feature_peak_kappa(self._route.profile, feature[0], feature[1])
+      geom = geometry_curvature_cap(peak)
+      k_nav = float(sign) * min(sign * float(k_nav), geom)
       k_out = self._blend(k_in, k_nav, sign, CS)
       self._fade = 1.0
       self._fade_delta = k_out - k_in
