@@ -45,6 +45,8 @@ BEARING_ON_DEG = 30.0
 DR_MAX_M = 100.0
 SNAP_M = 25.0
 MAX_BACK_M = 5.0
+MANEUVER_INTENT_M = 40.0
+MANEUVER_INTENT_BLINKER_M = 70.0
 T_INTENT_ON = 80.0
 T_INTENT_OFF = 40.0
 T_CANCEL = 120.0
@@ -175,6 +177,15 @@ def entry_lookahead_m(v_ego: float, lat_delay: float, nav_confirmed: bool) -> fl
 
 def above_guard_speed(v_ego: float) -> bool:
   return float(v_ego) * 3.6 > GUARD_KPH
+
+
+def maneuver_intent_window_m(direction: int, left_blinker: bool, right_blinker: bool) -> float:
+  """Driver-intent window. Widen only when the real blinker matches the nav turn."""
+  if direction > 0 and right_blinker and not left_blinker:
+    return MANEUVER_INTENT_BLINKER_M
+  if direction < 0 and left_blinker and not right_blinker:
+    return MANEUVER_INTENT_BLINKER_M
+  return MANEUVER_INTENT_M
 
 
 def instruction_passed(distance_m: float) -> bool:
@@ -1665,7 +1676,9 @@ class NavTurnAssist:
       dist -= v_ego * max(0.0, now - sent)
     except (KeyError, TypeError, AttributeError, ValueError):
       return 0
-    if direction == 0 or not (-15.0 <= dist <= 40.0) or v_ego > 60.0 / 3.6:
+    window = maneuver_intent_window_m(
+      direction, bool(getattr(CS, 'leftBlinker', False)), bool(getattr(CS, 'rightBlinker', False)))
+    if direction == 0 or not (-15.0 <= dist <= window) or v_ego > 60.0 / 3.6:
       return 0
     return direction
 
