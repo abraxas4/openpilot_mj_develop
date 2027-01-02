@@ -103,6 +103,7 @@ def test_hook_chain_yields_after_trn_passthrough():
   hook = NavTurnAssistHook.__new__(NavTurnAssistHook)
   hook._assist = SimpleNamespace(update=lambda k, *a, **kws: k, fail_fade=lambda k: k)
   hook._yield = BlinkerYield(_Params(True))
+  hook._center = type('C', (), {'apply': staticmethod(lambda k, *a, **kws: k)})()
   hook._latched = False
   hook._failed_logged = False
   out = hook.apply(-0.009, _cs(), _sm(), 0.002, None, None, 0.2, True)

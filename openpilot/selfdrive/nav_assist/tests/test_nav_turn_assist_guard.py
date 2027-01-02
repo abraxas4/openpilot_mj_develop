@@ -21,6 +21,7 @@ def test_nav_turn_assist_exception_passes_curvature_and_latches(monkeypatch):
   hook = NavTurnAssistHook.__new__(NavTurnAssistHook)
   hook._assist = _Boom()
   hook._yield = type('Y', (), {'apply': staticmethod(lambda k, *a, **kws: k)})()
+  hook._center = type('C', (), {'apply': staticmethod(lambda k, *a, **kws: k)})()
   hook._latched = False
   hook._failed_logged = False
   args = (None, None, 0.0, None, None, 0.2, True)

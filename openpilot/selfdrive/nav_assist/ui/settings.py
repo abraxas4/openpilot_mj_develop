@@ -36,6 +36,10 @@ DESCRIPTIONS = {
     "Limit acceleration when a lead is closing, the model expects a slowdown, or the road is downhill. " +
     "Default on. Map-signal coasting is not active."
   ),
+  'nav_lane_center': tr_noop(
+    "Nudge back toward the lane center above 40 km/h when both lane lines are clear. " +
+    "Default off: the guard only logs."
+  ),
   'nav_destination': tr_noop(
     "Open the destination menu: Korean address search, latitude/longitude, favorites, and save/clear. " +
     "Same menu as the onroad NAV icon. Needs KakaoRestApiKey (preferred) or MapboxToken for address search."
@@ -87,6 +91,12 @@ class NavSettingsSection:
       initial_state=_param_bool(self._params, "NavBlinkerYieldEnabled", True),
       callback=self._on_nav_blinker_yield_enabled,
     )
+    self._nav_lane_center_toggle = toggle_item(
+      lambda: tr("Lane Center Guard"),
+      description=lambda: tr(DESCRIPTIONS["nav_lane_center"]),
+      initial_state=_param_bool(self._params, "NavLaneCenterEnabled", False),
+      callback=self._on_nav_lane_center_enabled,
+    )
     self._nav_coast_toggle = toggle_item(
       lambda: tr("Coast Cap"),
       description=lambda: tr(DESCRIPTIONS["nav_coast"]),
@@ -123,6 +133,7 @@ class NavSettingsSection:
       self._nav_blinker_lane_change_toggle,
       self._nav_turn_speed_toggle,
       self._nav_coast_toggle,
+      self._nav_lane_center_toggle,
       self._nav_destination,
       self._always_wide_road_cam_toggle,
     )
@@ -144,6 +155,8 @@ class NavSettingsSection:
     self._nav_turn_speed_toggle.action_item.set_state(_param_bool(self._params, "NavTurnSpeedEnabled", True))
     self._nav_coast_toggle.set_visible(True)
     self._nav_coast_toggle.action_item.set_state(_param_bool(self._params, "NavCoastEnabled", True))
+    self._nav_lane_center_toggle.set_visible(True)
+    self._nav_lane_center_toggle.action_item.set_state(_param_bool(self._params, "NavLaneCenterEnabled", False))
     self._always_wide_road_cam_toggle.set_visible(True)
     self._always_wide_road_cam_toggle.action_item.set_state(always_wide_road_cam_enabled(self._params))
 
@@ -167,6 +180,9 @@ class NavSettingsSection:
 
   def _on_nav_coast_enabled(self, state: bool):
     self._params.put_bool("NavCoastEnabled", state, block=True)
+
+  def _on_nav_lane_center_enabled(self, state: bool):
+    self._params.put_bool("NavLaneCenterEnabled", state, block=True)
 
   def _on_always_wide_road_cam(self, state: bool):
     self._params.put_bool("AlwaysWideRoadCam", state, block=True)
