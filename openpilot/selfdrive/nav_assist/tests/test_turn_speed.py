@@ -45,6 +45,22 @@ def test_turn_cap_only_inside_window_and_floors_at_decel():
   assert turn_accel_cap(TARGET_TURN_MS - 0.1, 40.0, 98.0) is None
 
 
+def test_curve_cap_uses_preview_not_current_curvature():
+  near = SimpleNamespace(
+    position=SimpleNamespace(t=[0.4, 0.8]),
+    velocity=SimpleNamespace(x=[12.0, 12.0]),
+    orientationRate=SimpleNamespace(z=[0.6, 0.6]),
+  )
+  assert model_curve_cap(near, 12.0) is None
+  ahead = SimpleNamespace(
+    position=SimpleNamespace(t=[2.0, 3.0]),
+    velocity=SimpleNamespace(x=[12.0, 12.0]),
+    orientationRate=SimpleNamespace(z=[0.6, 0.6]),
+  )
+  cap = model_curve_cap(ahead, 12.0)
+  assert cap is not None and cap < 0.0
+
+
 def test_model_curve_cap_slows_for_sharp_yaw():
   model = SimpleNamespace(
     position=SimpleNamespace(t=[0.0, 2.0, 4.0]),
@@ -244,6 +260,33 @@ def test_floor_does_not_slow_below_12_kph():
   curve = TurnSpeedCap(_Params(True), clock=lambda: clock['t'])
   cap = curve.cap(sm)
   assert cap is None or cap >= 0.0
+
+
+def test_no_decel_during_turn_and_speed_holds_entry():
+  clock = {'t': 5.0}
+  capper = TurnSpeedCap(_Params(True), clock=lambda: clock['t'])
+  # Sharp model curvature that would otherwise brake, including a near sample.
+  curve = SimpleNamespace(
+    position=SimpleNamespace(t=[0.4, 2.0, 3.0]),
+    velocity=SimpleNamespace(x=[20.0 / 3.6, 20.0 / 3.6, 20.0 / 3.6]),
+    orientationRate=SimpleNamespace(z=[0.8, 0.8, 0.8]),
+  )
+  v = 20.0 / 3.6
+  entry = v
+  dist = 25.0
+  dt = 0.05
+  for _ in range(int(4.0 / dt)):
+    sm = _advance(_sm(v_kph=v * 3.6, dist=dist, blinker=False), clock, dist, v * 3.6, blinker=False)
+    sm['carState'].steeringAngleDeg = 35.0
+    sm['carState'].yawRate = 0.04 * v
+    sm['modelV2'] = curve
+    cap = capper.cap(sm)
+    assert cap is None or cap >= 0.0
+    accel = 0.2 if cap is None else min(0.2, cap)
+    v = max(0.0, v + accel * dt)
+    dist -= v * dt
+    clock['t'] += dt
+    assert v + 1e-6 >= entry
 
 
 def test_gas_cancel_resets_on_the_next_maneuver():

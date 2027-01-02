@@ -19,8 +19,14 @@ MANEUVER_JUMP_M = 25.0
 CAP_RELEASE = 0.5
 CURVE_LAT_ACCEL = 1.4
 STRAIGHT_K = 0.002
+CURVE_PREVIEW_S = 1.5
 NAV_STALE_S = 2.5
 PARAM_CACHE_S = 1.0
+TURN_STEER_DEG = 20.0
+TURN_CURVATURE = 0.015
+CURVE_BLOCK_AHEAD_M = 80.0
+CURVE_BLOCK_PAST_M = -20.0
+CURVE_BLOCK_AFTER_S = 2.0
 # Approach speed km/h -> metres before the maneuver to begin slowing.
 _BEGIN_BP = (30.0, 40.0, 50.0)
 _BEGIN_M = (72.0, 98.0, 129.0)
@@ -70,7 +76,8 @@ def model_curve_cap(model, v_ego: float) -> float | None:
       yaw = float(yaw)
     except (TypeError, ValueError):
       continue
-    if t <= 0.2 or t > 6.0 or v < 1.0:
+    # Use curvature ahead of the car. Near samples are the turn already underway.
+    if t < CURVE_PREVIEW_S or t > 6.0 or v < 1.0:
       continue
     k = yaw / v
     peak_k = max(peak_k, abs(k))
@@ -85,6 +92,23 @@ def model_curve_cap(model, v_ego: float) -> float | None:
   if peak_k < STRAIGHT_K or best is None:
     return None
   return max(best, TURN_DECEL_MIN)
+
+
+def vehicle_turning(cs) -> bool:
+  """True when the car is already in a turn. Speed must not be cut then."""
+  try:
+    if abs(float(getattr(cs, 'steeringAngleDeg', 0.0))) >= TURN_STEER_DEG:
+      return True
+  except (TypeError, ValueError):
+    pass
+  try:
+    v_ego = float(cs.vEgo)
+    yaw = float(cs.yawRate)
+    if v_ego > 0.5 and abs(yaw / v_ego) >= TURN_CURVATURE:
+      return True
+  except (AttributeError, TypeError, ValueError):
+    pass
+  return False
 
 
 def jerk_limit_cap(prev: float | None, raw: float | None, dt: float, jerk: float = TURN_JERK) -> float | None:
@@ -120,7 +144,7 @@ def turn_hold_cap(v_ego: float, distance_m: float, target_ms: float = TARGET_TUR
     return None
   if v <= float(target_ms) + HOLD_HYST_MS:
     return 0.0
-  remain = max(float(distance_m) - TURN_ENTRY_M, 8.0)
+  remain = max(float(distance_m) - TURN_ENTRY_M, 1.0)
   accel = required_accel(v, target_ms, remain)
   return max(accel, TURN_DECEL_MIN)
 
@@ -144,6 +168,8 @@ class TurnSpeedCap:
     self._maneuver_id = 0
     self._last_key = None
     self._last_dist = None
+    self._curve_block_until = -1e9
+    self._curve_zone = False
 
   def cap(self, sm) -> float | None:
     if self._latched:
@@ -165,27 +191,55 @@ class TurnSpeedCap:
       self._curve_cap = None
       self._turn_cap_prev = None
       self._cap_t = None
+      self._curve_block_until = -1e9
+      self._curve_zone = False
       return None
     cs = sm['carState']
     v_ego = float(cs.vEgo)
     dt = 0.05 if self._cap_t is None else max(0.01, min(0.2, now - self._cap_t))
     self._cap_t = now
+    turning = vehicle_turning(cs)
+    curve_blocked = turning or self._curve_blocked(sm, now)
     caps = []
-    raw_curve = model_curve_cap(sm['modelV2'], v_ego)
+    raw_curve = None if curve_blocked else model_curve_cap(sm['modelV2'], v_ego)
     if v_ego <= FLOOR_TURN_MS and raw_curve is not None and raw_curve < 0.0:
       raw_curve = None
+    # Mid-turn the curve cap may release, but it must not keep braking.
+    if turning and raw_curve is not None and raw_curve < 0.0:
+      raw_curve = None
     self._curve_cap = jerk_limit_cap(self._curve_cap, raw_curve, dt)
-    if self._curve_cap is not None:
+    if self._curve_cap is not None and not ((turning or curve_blocked) and self._curve_cap < 0.0):
       caps.append(self._curve_cap)
-    turn = jerk_limit_cap(self._turn_cap_prev, self._turn_cap(sm, cs, v_ego, now), dt)
+    turn_raw = self._turn_cap(sm, cs, v_ego, now, turning)
+    turn = jerk_limit_cap(self._turn_cap_prev, turn_raw, dt)
     self._turn_cap_prev = turn
-    if turn is not None:
+    if turn is not None and not (turning and turn < 0.0):
       caps.append(turn)
     if not caps:
       return None
     return min(caps)
 
-  def _turn_cap(self, sm, cs, v_ego, now) -> float | None:
+  def _curve_blocked(self, sm, now: float) -> bool:
+    instr, sent, _key = self._read_nav(sm, now)
+    in_zone = False
+    if instr is not None:
+      direction = turn_direction(getattr(instr, 'maneuverType', ''), getattr(instr, 'maneuverModifier', ''))
+      if direction != 0:
+        try:
+          dist = float(instr.maneuverDistance) - float(sm['carState'].vEgo) * max(0.0, now - sent)
+        except (TypeError, ValueError, KeyError, AttributeError):
+          dist = float(getattr(instr, 'maneuverDistance', 1e9))
+        in_zone = CURVE_BLOCK_PAST_M <= dist <= CURVE_BLOCK_AHEAD_M
+    if in_zone:
+      self._curve_zone = True
+      self._curve_block_until = now + CURVE_BLOCK_AFTER_S
+      return True
+    if self._curve_zone and now <= self._curve_block_until:
+      return True
+    self._curve_zone = False
+    return now <= self._curve_block_until
+
+  def _turn_cap(self, sm, cs, v_ego, now, turning=False) -> float | None:
     instr, sent, key = self._read_nav(sm, now)
     if instr is None:
       self._reset_turn()
@@ -218,9 +272,12 @@ class TurnSpeedCap:
     if dist < TURN_EXIT_M:
       self._holding = False
       return None
-    # Once the approach has started, keep a hold cap until the maneuver is passed.
-    # Braking eases off inside the hysteresis band so the jerk ramp does not
-    # carry the speed well below the turn target.
+    # Slow only before the turn. Once the entry or the turn itself has started,
+    # hold the speed and never cut it further.
+    if turning or dist <= TURN_ENTRY_M or v_ego <= TARGET_TURN_MS + HOLD_HYST_MS:
+      if v_ego <= FLOOR_TURN_MS:
+        return None
+      return 0.0
     return turn_hold_cap(v_ego, dist)
 
   def _sync_maneuver(self, key, dist: float) -> None:
