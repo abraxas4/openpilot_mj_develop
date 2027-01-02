@@ -99,6 +99,37 @@ def test_min_speed_allows_start_from_25():
   assert official.lane_change_state == LaneChangeState.off
 
 
+def test_pre_lane_change_does_not_consume_the_blinker():
+  clock = _Clock()
+  ctl = _ctl(clock)
+  cs = _cs(vEgo=28.0 / 3.6)
+  ctl.update(_sm(cs), _model(), LaneChangeState.off)
+  clock.t += WAIT_S
+  waiting = ctl.update(_sm(cs), _model(), LaneChangeState.preLaneChange)
+  assert waiting.real_blinker_nudgeless is True
+  assert waiting.min_speed == MIN_SPEED_MS
+  started = ctl.update(_sm(cs), _model(), LaneChangeState.laneChangeStarting)
+  assert started.real_blinker_nudgeless is False
+
+
+def test_desire_helper_starts_once_from_28_kph():
+  from openpilot.selfdrive.controls.lib.desire_helper import DesireHelper
+  clock = _Clock()
+  ctl = _ctl(clock)
+  dh = DesireHelper()
+  cs = _cs(vEgo=28.0 / 3.6)
+  starts = 0
+  prev = LaneChangeState.off
+  for _ in range(int(22.0 / 0.05)):
+    req = ctl.update(_sm(cs), _model(), dh.lane_change_state)
+    dh.update(cs, True, 0.5 if dh.lane_change_state == LaneChangeState.laneChangeStarting else 0.0, req)
+    if dh.lane_change_state == LaneChangeState.laneChangeStarting and prev != LaneChangeState.laneChangeStarting:
+      starts += 1
+    prev = dh.lane_change_state
+    clock.t += 0.05
+  assert starts == 1
+
+
 def test_wait_then_one_change_per_blinker():
   clock = _Clock()
   ctl = _ctl(clock)

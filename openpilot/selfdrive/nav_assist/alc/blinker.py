@@ -104,7 +104,8 @@ class BlinkerLaneChangeController:
       self._blinker_on_t = now
       self._used = False
 
-    if dh_state != LaneChangeState.off:
+    # preLaneChange is only the wait. Count the blinker as used once the change starts.
+    if dh_state == LaneChangeState.laneChangeStarting:
       self._used = True
 
     nav_dist = self._nav_distance(sm, cs, side, now)
