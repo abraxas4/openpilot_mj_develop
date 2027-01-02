@@ -6,7 +6,7 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.nav_assist.speed.coast import CoastCap
 from openpilot.selfdrive.nav_assist.speed.decel import TurnSpeedCap
 
-NAV_LONG_SERVICES = ('navInstruction', 'navRoute', 'gpsLocation', 'gpsLocationExternal')
+NAV_LONG_SERVICES = ('navInstruction',)
 
 
 class NavLongitudinalHook:

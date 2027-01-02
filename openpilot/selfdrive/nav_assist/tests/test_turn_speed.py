@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 from openpilot.selfdrive.nav_assist.longitudinal_hook import NavLongitudinalHook
 from openpilot.selfdrive.nav_assist.speed.decel import (
-  TARGET_TURN_MS, TURN_DECEL_MIN, TurnSpeedCap, curve_target_speed, map_curve_cap,
+  TARGET_TURN_MS, TURN_DECEL_MIN, TurnSpeedCap, curve_target_speed,
   model_curve_cap, required_accel, turn_accel_cap, turn_begin_m,
 )
 
@@ -104,20 +104,20 @@ def test_required_accel_sign():
   assert required_accel(10.0, 5.0, 25.0) < 0.0
 
 
-def test_map_curve_cap_on_a_right_angle():
-  # Local route: 40 m east, then 40 m south. Origin at the corner approach.
-  coords = [
-    SimpleNamespace(latitude=0.0, longitude=0.0),
-    SimpleNamespace(latitude=0.0, longitude=0.00036),
-    SimpleNamespace(latitude=-0.00036, longitude=0.00036),
-  ]
-  route = SimpleNamespace(coordinates=coords)
-  cap = map_curve_cap(route, 0.0, 0.0, 15.0)
-  assert cap is not None and cap < 0.0
-  straight = SimpleNamespace(coordinates=[
-    SimpleNamespace(latitude=0.0, longitude=0.0),
-    SimpleNamespace(latitude=0.0, longitude=0.00036),
-    SimpleNamespace(latitude=0.0, longitude=0.00072),
-  ])
-  assert map_curve_cap(straight, 0.0, 0.0, 15.0) is None
+def test_straight_model_path_does_not_brake():
+  straight = SimpleNamespace(
+    position=SimpleNamespace(t=[1.0, 2.0, 4.0]),
+    velocity=SimpleNamespace(x=[25.0, 25.0, 25.0]),
+    orientationRate=SimpleNamespace(z=[0.01, 0.02, -0.01]),
+  )
+  assert model_curve_cap(straight, 25.0) is None
+  capper = TurnSpeedCap(_Params(True), clock=lambda: 5.0)
+  sm = _sm(v_kph=90.0, blinker=False)
+  sm['modelV2'] = straight
+  assert capper.cap(sm) is None
+
+
+def test_map_curve_cap_removed():
+  import openpilot.selfdrive.nav_assist.speed.decel as decel
+  assert not hasattr(decel, 'map_curve_cap')
 

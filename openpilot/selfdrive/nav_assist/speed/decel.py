@@ -11,6 +11,8 @@ TOGGLE_PARAM = 'NavTurnSpeedEnabled'
 TARGET_TURN_MS = 17.5 / 3.6
 TURN_DECEL_MIN = -1.2
 CURVE_LAT_ACCEL = 1.4
+STRAIGHT_K = 0.002
+CURVE_SMOOTH = 0.25
 NAV_STALE_S = 2.5
 PARAM_CACHE_S = 1.0
 # Approach speed km/h -> metres before the maneuver to begin slowing.
@@ -45,48 +47,8 @@ def required_accel(v_ego: float, v_target: float, distance_m: float) -> float:
   return (float(v_target) ** 2 - float(v_ego) ** 2) / (2.0 * dist)
 
 
-def map_curve_cap(route, lat: float, lon: float, v_ego: float) -> float | None:
-  """Curve cap from upcoming route heading change. None if the route is unusable."""
-  try:
-    coords = list(route.coordinates)
-  except (AttributeError, TypeError):
-    return None
-  if len(coords) < 3 or v_ego < 1.0:
-    return None
-  try:
-    from openpilot.selfdrive.navigation.route import local_meters
-    pts = [(float(c.longitude), float(c.latitude)) for c in coords]
-    xy = local_meters(pts, (float(lon), float(lat)))
-  except Exception:
-    return None
-  # Nearest vertex, then heading change over the next 40 m.
-  best_i = min(range(len(xy)), key=lambda i: float(xy[i][0] ** 2 + xy[i][1] ** 2))
-  dist = 0.0
-  heading0 = None
-  max_k = 0.0
-  for i in range(best_i, len(xy) - 1):
-    dx = float(xy[i + 1][0] - xy[i][0])
-    dy = float(xy[i + 1][1] - xy[i][1])
-    step = math.hypot(dx, dy)
-    if step < 0.5:
-      continue
-    heading = math.atan2(dx, dy)
-    if heading0 is None:
-      heading0 = heading
-    else:
-      dpsi = math.atan2(math.sin(heading - heading0), math.cos(heading - heading0))
-      max_k = max(max_k, abs(dpsi) / max(dist, 1.0))
-    dist += step
-    if dist > 80.0:
-      break
-  v_allow = curve_target_speed(max_k)
-  if v_allow is None or v_ego <= v_allow or dist < 5.0:
-    return None
-  return max(required_accel(v_ego, v_allow, dist), TURN_DECEL_MIN)
-
-
 def model_curve_cap(model, v_ego: float) -> float | None:
-  """Lowest curve speed from the model path, returned as an accel cap."""
+  """Lowest curve speed from the model path. Straights return None."""
   try:
     ts = list(model.position.t)
     vs = list(model.velocity.x)
@@ -94,6 +56,7 @@ def model_curve_cap(model, v_ego: float) -> float | None:
   except (AttributeError, TypeError):
     return None
   best = None
+  peak_k = 0.0
   for t, v, yaw in zip(ts, vs, rates, strict=False):
     try:
       t = float(t)
@@ -104,15 +67,30 @@ def model_curve_cap(model, v_ego: float) -> float | None:
     if t <= 0.2 or t > 6.0 or v < 1.0:
       continue
     k = yaw / v
+    peak_k = max(peak_k, abs(k))
+    if abs(k) < STRAIGHT_K:
+      continue
     v_allow = curve_target_speed(k)
     if v_allow is None or v_ego <= v_allow:
       continue
     dist = max(float(v_ego) * t, 1.0)
     accel = required_accel(v_ego, v_allow, dist)
     best = accel if best is None else min(best, accel)
-  if best is None:
+  if peak_k < STRAIGHT_K or best is None:
     return None
   return max(best, TURN_DECEL_MIN)
+
+
+def smooth_curve_cap(prev: float | None, raw: float | None) -> float | None:
+  """Blend the curve cap so a single noisy frame cannot jump the command."""
+  if raw is None:
+    if prev is None:
+      return None
+    eased = prev + CURVE_SMOOTH
+    return None if eased >= -0.02 else eased
+  if prev is None:
+    return raw
+  return prev + CURVE_SMOOTH * (raw - prev)
 
 
 def turn_accel_cap(v_ego: float, distance_m: float, begin_m: float, target_ms: float = TARGET_TURN_MS) -> float | None:
@@ -135,6 +113,7 @@ class TurnSpeedCap:
     self._latched = False
     self._failed_logged = False
     self._cancel_key = None
+    self._curve_cap = None
 
   def cap(self, sm) -> float | None:
     if self._latched:
@@ -153,51 +132,20 @@ class TurnSpeedCap:
     self._read_params(now)
     if not self._enabled:
       self._cancel_key = None
+      self._curve_cap = None
       return None
     cs = sm['carState']
     v_ego = float(cs.vEgo)
     caps = []
-    curve = model_curve_cap(sm['modelV2'], v_ego)
-    if curve is not None:
-      caps.append(curve)
-    mapped = self._map_cap(sm, v_ego)
-    if mapped is not None:
-      caps.append(mapped)
+    self._curve_cap = smooth_curve_cap(self._curve_cap, model_curve_cap(sm['modelV2'], v_ego))
+    if self._curve_cap is not None:
+      caps.append(self._curve_cap)
     turn = self._turn_cap(sm, cs, v_ego, now)
     if turn is not None:
       caps.append(turn)
     if not caps:
       return None
     return min(caps)
-
-  def _map_cap(self, sm, v_ego) -> float | None:
-    route, gps = self._read_map(sm)
-    if route is None or gps is None:
-      return None
-    try:
-      return map_curve_cap(route, float(gps.latitude), float(gps.longitude), v_ego)
-    except (TypeError, ValueError, AttributeError):
-      return None
-
-  def _read_map(self, sm):
-    try:
-      return sm['navRoute'], sm['gpsLocation']
-    except (KeyError, TypeError, AttributeError):
-      pass
-    nav_sm = self._ensure_nav()
-    if nav_sm is None:
-      return None, None
-    try:
-      nav_sm.update(0)
-      route = nav_sm['navRoute'] if nav_sm.alive.get('navRoute', False) else None
-      gps = None
-      if nav_sm.alive.get('gpsLocationExternal', False):
-        gps = nav_sm['gpsLocationExternal']
-      elif nav_sm.alive.get('gpsLocation', False):
-        gps = nav_sm['gpsLocation']
-      return route, gps
-    except Exception:
-      return None, None
 
   def _turn_cap(self, sm, cs, v_ego, now) -> float | None:
     instr, sent, key = self._read_nav(sm, now)
