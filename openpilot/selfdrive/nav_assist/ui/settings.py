@@ -32,6 +32,10 @@ DESCRIPTIONS = {
     "Slow before a signalled nav turn and before a sharp curve. " +
     "Gas cancels the turn slowdown. Default on."
   ),
+  'nav_coast': tr_noop(
+    "Limit acceleration when a lead is closing, the model expects a slowdown, or the road is downhill. " +
+    "Default on. Map-signal coasting is not active."
+  ),
   'nav_destination': tr_noop(
     "Open the destination menu: Korean address search, latitude/longitude, favorites, and save/clear. " +
     "Same menu as the onroad NAV icon. Needs KakaoRestApiKey (preferred) or MapboxToken for address search."
@@ -83,6 +87,12 @@ class NavSettingsSection:
       initial_state=_param_bool(self._params, "NavBlinkerYieldEnabled", True),
       callback=self._on_nav_blinker_yield_enabled,
     )
+    self._nav_coast_toggle = toggle_item(
+      lambda: tr("Coast Cap"),
+      description=lambda: tr(DESCRIPTIONS["nav_coast"]),
+      initial_state=_param_bool(self._params, "NavCoastEnabled", True),
+      callback=self._on_nav_coast_enabled,
+    )
     self._nav_turn_speed_toggle = toggle_item(
       lambda: tr("Turn Speed Cap"),
       description=lambda: tr(DESCRIPTIONS["nav_turn_speed"]),
@@ -112,6 +122,7 @@ class NavSettingsSection:
       self._nav_blinker_yield_toggle,
       self._nav_blinker_lane_change_toggle,
       self._nav_turn_speed_toggle,
+      self._nav_coast_toggle,
       self._nav_destination,
       self._always_wide_road_cam_toggle,
     )
@@ -131,6 +142,8 @@ class NavSettingsSection:
       _param_bool(self._params, "NavBlinkerLaneChangeEnabled", True))
     self._nav_turn_speed_toggle.set_visible(True)
     self._nav_turn_speed_toggle.action_item.set_state(_param_bool(self._params, "NavTurnSpeedEnabled", True))
+    self._nav_coast_toggle.set_visible(True)
+    self._nav_coast_toggle.action_item.set_state(_param_bool(self._params, "NavCoastEnabled", True))
     self._always_wide_road_cam_toggle.set_visible(True)
     self._always_wide_road_cam_toggle.action_item.set_state(always_wide_road_cam_enabled(self._params))
 
@@ -151,6 +164,9 @@ class NavSettingsSection:
 
   def _on_nav_turn_speed_enabled(self, state: bool):
     self._params.put_bool("NavTurnSpeedEnabled", state, block=True)
+
+  def _on_nav_coast_enabled(self, state: bool):
+    self._params.put_bool("NavCoastEnabled", state, block=True)
 
   def _on_always_wide_road_cam(self, state: bool):
     self._params.put_bool("AlwaysWideRoadCam", state, block=True)
