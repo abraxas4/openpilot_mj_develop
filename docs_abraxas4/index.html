@@ -3,26 +3,43 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>docs_abraxas4 — personal notes</title>
+<title>docs_abraxas4 — 목차</title>
 <style>
   :root { --bg:#0d1117;--card:#161b22;--border:#30363d;--text:#e6edf3;--muted:#8b949e;
           --accent:#58a6ff;--green:#3fb950;--purple:#bc8cff;--orange:#d29922; }
   * { margin:0;padding:0;box-sizing:border-box; }
   body { font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;
          background:var(--bg);color:var(--text);line-height:1.7;padding:48px 20px; }
-  .container { max-width:760px;margin:0 auto; }
+  .container { max-width:860px;margin:0 auto; }
   h1 { font-size:1.8rem;margin-bottom:8px;
        background:linear-gradient(90deg,var(--accent),var(--purple));
        -webkit-background-clip:text;-webkit-text-fill-color:transparent; }
-  .sub { color:var(--muted);margin-bottom:40px;font-size:0.9rem; }
-  h2 { font-size:0.78rem;letter-spacing:0.08em;text-transform:uppercase;
-       color:var(--muted);margin:28px 0 12px; }
+  .sub { color:var(--muted);margin-bottom:20px;font-size:0.9rem; }
+  h2 { font-size:1.05rem;color:var(--text);margin:36px 0 4px;padding-bottom:6px;
+       border-bottom:1px solid var(--border); }
+  h2 code { font-size:0.8rem;color:var(--accent);font-weight:400;margin-left:6px; }
+  h3 { font-size:0.78rem;letter-spacing:0.08em;text-transform:uppercase;
+       color:var(--muted);margin:18px 0 10px; }
+  .h2desc { color:var(--muted);font-size:0.82rem;margin:6px 0 12px; }
   .grid { display:grid;grid-template-columns:1fr;gap:10px; }
   .card { background:var(--card);border:1px solid var(--border);border-radius:8px;
-          padding:16px 20px;text-decoration:none;display:block;transition:border-color .2s; }
+          padding:14px 20px;text-decoration:none;display:block;transition:border-color .2s; }
   .card:hover { border-color:var(--accent); }
   .title { font-size:0.98rem;font-weight:600;margin-bottom:4px;color:var(--text); }
   .desc { color:var(--muted);font-size:0.82rem; }
+  .toc { display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 8px; }
+  .toc a { background:var(--card);border:1px solid var(--border);border-radius:16px;
+           padding:4px 14px;font-size:0.82rem;color:var(--accent);text-decoration:none; }
+  .toc a:hover { border-color:var(--accent); }
+  .thumbs { display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:10px;margin-top:10px; }
+  .thumb { background:var(--card);border:1px solid var(--border);border-radius:8px;
+           padding:8px;text-decoration:none;display:block;transition:border-color .2s; }
+  .thumb:hover { border-color:var(--accent); }
+  .thumb img { width:100%;height:150px;object-fit:cover;object-position:top;
+               background:#fff;border-radius:4px;display:block; }
+  .thumb span { display:block;color:var(--muted);font-size:0.76rem;margin-top:6px;line-height:1.4; }
+  ul.sub { margin-left:20px; }
+  code { background:var(--card);padding:1px 6px;border-radius:4px;border:1px solid var(--border);font-size:0.85em; }
   footer { color:var(--muted);font-size:0.78rem;text-align:center;
            border-top:1px solid var(--border);padding-top:16px;margin-top:40px; }
 </style>
@@ -30,157 +47,190 @@
 <body>
 <div class="container">
 <h1>docs_abraxas4</h1>
-<p class="sub">MJ Kim 개인 문서. comma 공식 문서(<code>docs/</code>)와 분리.</p>
+<p class="sub">MJ Kim 개인 문서 목차. comma 공식 문서(<code>docs/</code>)와 분리. 주제별 폴더로 정리.</p>
 
-<h2>학습</h2>
-<div class="grid">
-  <a class="card" href="primer_index.html">
-    <div class="title">기초 용어 가이드</div>
-    <div class="desc">3D 공간, AI, 딥러닝, GPU/시스템</div>
-  </a>
-  <a class="card" href="primer_ipc_messaging.html">
-    <div class="title">프로세스 · msgq · Cap'n Proto · 로그</div>
-    <div class="desc">openpilot 런타임 IPC 기초</div>
-  </a>
-  <a class="card" href="tinygrad.html">
-    <div class="title">tinygrad 추론 엔진</div>
-    <div class="desc">modeld / tinygrad 기술 참고</div>
-  </a>
-  <a class="card" href="training.html">
-    <div class="title">학습 및 트레이닝 가이드</div>
-    <div class="desc">로컬·클라우드 학습이 어디에 해당하는지</div>
-  </a>
-  <a class="card" href="e2e_learning_and_replace.html">
-    <div class="title">e2e 학습과 model replace</div>
-    <div class="desc">입출력 크기 맞춤 · PC lab · 3X는 주행만. 예전 입문/진행 로그를 합침</div>
-  </a>
-</div>
+<nav class="toc">
+  <a href="#nav">1. nav_assist</a>
+  <a href="#tinygrad">2. tinygrad · 모델</a>
+  <a href="#basic">3. openpilot 기초</a>
+  <a href="#car">4. 차량 제어 · panda</a>
+  <a href="#sim">5. 시뮬</a>
+  <a href="#log">9. 작업 기록</a>
+</nav>
 
-<h2>주행 / 차량</h2>
-<div class="grid">
-  <a class="card" href="changelog.html">
-    <div class="title">Feature summary</div>
-    <div class="desc">openpilot_mj_develop 변경 요약</div>
-  </a>
-  <a class="card" href="90deg_corner_steering_limits.html">
-    <div class="title">90도 외길에서 스티어링이 덜 도는 이유</div>
-    <div class="desc">가까운 코너만 저속 경로 조향 / 먼 15 m UI는 action 유지 / 고속 +20%</div>
-  </a>
-  <a class="card" href="mj_low_speed_steering.md">
-    <div class="title">저속 코너 횡저크 12.0</div>
-    <div class="desc">LOW_SPEED_MAX_LAT_JERK 8.0 → 12.0. PATH_NEAR_TURN_MIN 0.08 유지</div>
-  </a>
-  <a class="card" href="traffic_light_speed_limit_check_byGrok.html">
-    <div class="title">신호등·제한속도 인식 점검</div>
-    <div class="desc">Experimental Mode 로그 분석</div>
-  </a>
-  <a class="card" href="PANDA_HYUNDAI_ENGAGE_UML.md">
-    <div class="title">Hyundai engage / always-on lateral 흐름</div>
-    <div class="desc">UML</div>
-  </a>
-  <a class="card" href="PANDA_HYUNDAI_INTERFACE_CLASS_UML.md">
-    <div class="title">Hyundai engage 인터페이스 클래스</div>
-    <div class="desc">UML</div>
-  </a>
-</div>
-
-<h2>장애 / 머지 로그</h2>
-<div class="grid">
-  <a class="card" href="fix_2026-09-07-software-version-git-sha.html">
-    <div class="title">3X 소프트웨어 버전 SHA</div>
-    <div class="desc">git pull 후 Current Version / Fork Version — 2026-09-07</div>
-  </a>
-  <a class="card" href="fix_2026-09-06-slowspeedengage-ui-boot.html">
-    <div class="title">3X 화면 안 뜸 — SlowSpeedEngage</div>
-    <div class="desc">UnknownKeyName + Toggles KeyError 후속 — 2026-09-06</div>
-  </a>
-  <a class="card" href="fix_2026-07-12-0110---openpilot_unavailable.html">
-    <div class="title">AOL unavailable 수정 로그</div>
-    <div class="desc">upstream merge 후 ALWAYS_ON_LATERAL — 초보용 해설</div>
-  </a>
-  <a class="card" href="upstream_merge_log.html">
-    <div class="title">Upstream merge &amp; build fix log</div>
-    <div class="desc">2026-07-11</div>
-  </a>
-</div>
-
-<h2>nav_assist 클래스 다이어그램</h2>
-<p class="sub">최종 main <code>42be2a5</code> 기준. 회전 보조(TRN) 코드는 <code>ccbb62832</code>와 같음. 이후 패치 두 개는 되돌림.</p>
-<ul class="sub">
+<h2 id="nav">1. nav_assist — 내비 보조 (회전 보조 TRN · 자동 차로 변경 ALC)<code>1_nav_assist/</code></h2>
+<p class="h2desc">최종 main <code>42be2a5</code> 기준. 회전 보조(TRN) 코드는 <code>ccbb62832</code>와 같음. 이후 패치 두 개(<code>64039dca8</code>, <code>1514ad5b8</code>)는 되돌림.</p>
+<ul class="sub h2desc">
   <li>패키지: <code>openpilot/selfdrive/nav_assist/</code></li>
   <li>upstream은 프로세스별 hook만 import</li>
   <li><code>NavTurnAssist</code>는 아직 <code>turn/assist.py</code> 한 모듈. 7단계 분할은 아직 안 함</li>
   <li>토글: <code>NavLateralAssistEnabled</code>, <code>AutoLaneChangeEnabled</code>, <code>NavTurnAssistEnabled</code>, <code>NavigationEnabled</code>, <code>AlwaysWideRoadCam</code></li>
 </ul>
-<div class="grid">
-  <a class="card" href="2027-01-02-0745---Claude-UML-classdiagram-nav_assist.png">
-    <div class="title">한 장 개요</div>
-    <div class="desc">위에서 아래로 번호 단계</div>
+<div class="thumbs">
+  <a class="thumb" href="1_nav_assist/2027-01-02-0745---Claude-UML-classdiagram-nav_assist.png">
+    <img src="1_nav_assist/2027-01-02-0745---Claude-UML-classdiagram-nav_assist.png" alt="nav_assist 한 장 개요" loading="lazy">
+    <span>한 장 개요 (Claude) — 위에서 아래로 번호 단계</span>
   </a>
-  <a class="card" href="2027-01-01-2250---UML-classdiagram-nav_assist-1-개요.png">
-    <div class="title">1. 개요</div>
-    <div class="desc">nav_assist 전체</div>
+  <a class="thumb" href="1_nav_assist/2027-01-01-2250---UML-classdiagram-nav_assist-1-개요.png">
+    <img src="1_nav_assist/2027-01-01-2250---UML-classdiagram-nav_assist-1-개요.png" alt="nav_assist 개요" loading="lazy">
+    <span>1. 개요 — nav_assist 전체</span>
   </a>
-  <a class="card" href="2026-12-31-2101---UML-classdiagram-nav_assist-2-navd.png">
-    <div class="title">2. navd</div>
-    <div class="desc">경로와 navd hook</div>
+  <a class="thumb" href="1_nav_assist/2026-12-31-2101---UML-classdiagram-nav_assist-2-navd.png">
+    <img src="1_nav_assist/2026-12-31-2101---UML-classdiagram-nav_assist-2-navd.png" alt="nav_assist navd" loading="lazy">
+    <span>2. navd — 경로와 navd hook</span>
   </a>
-  <a class="card" href="2026-12-31-2101---UML-classdiagram-nav_assist-3-modeld.png">
-    <div class="title">3. modeld</div>
-    <div class="desc">차로 변경 hook</div>
+  <a class="thumb" href="1_nav_assist/2026-12-31-2101---UML-classdiagram-nav_assist-3-modeld.png">
+    <img src="1_nav_assist/2026-12-31-2101---UML-classdiagram-nav_assist-3-modeld.png" alt="nav_assist modeld" loading="lazy">
+    <span>3. modeld — 차로 변경 hook</span>
   </a>
-  <a class="card" href="2027-01-01-2250---UML-classdiagram-nav_assist-4-controlsd.png">
-    <div class="title">4. controlsd</div>
-    <div class="desc">NavTurnAssist 5단계. 카메라 기준 제한 추가</div>
+  <a class="thumb" href="1_nav_assist/2027-01-01-2250---UML-classdiagram-nav_assist-4-controlsd.png">
+    <img src="1_nav_assist/2027-01-01-2250---UML-classdiagram-nav_assist-4-controlsd.png" alt="nav_assist controlsd" loading="lazy">
+    <span>4. controlsd — NavTurnAssist 5단계, 카메라 기준 제한</span>
   </a>
-  <a class="card" href="2027-01-01-2250---UML-classdiagram-nav_assist-5-ui.png">
-    <div class="title">5. UI</div>
-    <div class="desc">오버레이와 설정</div>
+  <a class="thumb" href="1_nav_assist/2027-01-01-2250---UML-classdiagram-nav_assist-5-ui.png">
+    <img src="1_nav_assist/2027-01-01-2250---UML-classdiagram-nav_assist-5-ui.png" alt="nav_assist UI" loading="lazy">
+    <span>5. UI — 오버레이와 설정</span>
   </a>
-  <a class="card" href="2027-01-01-2250---TRN-판단흐름-limit_nav.png">
-    <div class="title">6. TRN 판단 흐름</div>
-    <div class="desc">지도 곡률을 카메라 기준으로 제한 (_limit_nav)</div>
+  <a class="thumb" href="1_nav_assist/2027-01-01-2250---TRN-판단흐름-limit_nav.png">
+    <img src="1_nav_assist/2027-01-01-2250---TRN-판단흐름-limit_nav.png" alt="TRN 판단 흐름" loading="lazy">
+    <span>6. TRN 판단 흐름 — 지도 곡률을 카메라 기준으로 제한 (_limit_nav)</span>
   </a>
-  <a class="card" href="2027-01-02-0815---Claude-UML-capnp-nav_assist-1.png">
-    <div class="title">7. 내부 통신(capnp) 1/3</div>
-    <div class="desc">토픽·주기·필드, 번호는 한 장 개요와 같음</div>
+  <a class="thumb" href="1_nav_assist/2027-01-02-0815---Claude-UML-capnp-nav_assist-1.png">
+    <img src="1_nav_assist/2027-01-02-0815---Claude-UML-capnp-nav_assist-1.png" alt="내부 통신 capnp 1/3" loading="lazy">
+    <span>7. 내부 통신(capnp) 1/3 — 토픽·주기·필드, 번호는 한 장 개요와 같음</span>
   </a>
-  <a class="card" href="2027-01-02-0815---Claude-UML-capnp-nav_assist-2.png">
-    <div class="title">7. 내부 통신(capnp) 2/3</div>
-    <div class="desc">토픽·주기·필드</div>
+  <a class="thumb" href="1_nav_assist/2027-01-02-0815---Claude-UML-capnp-nav_assist-2.png">
+    <img src="1_nav_assist/2027-01-02-0815---Claude-UML-capnp-nav_assist-2.png" alt="내부 통신 capnp 2/3" loading="lazy">
+    <span>7. 내부 통신(capnp) 2/3 — 토픽·주기·필드</span>
   </a>
-  <a class="card" href="2027-01-02-0815---Claude-UML-capnp-nav_assist-3.png">
-    <div class="title">7. 내부 통신(capnp) 3/3</div>
-    <div class="desc">Params·카메라 스트림</div>
-  </a>
-  <a class="card" href="2027-01-02-0840---Claude-UML-tinygrad-1.png">
-    <div class="title">8. tinygrad 1/3</div>
-    <div class="desc">하는 일, 연결 개요, 빌드와 실행</div>
-  </a>
-  <a class="card" href="2027-01-02-0840---Claude-UML-tinygrad-2.png">
-    <div class="title">8. tinygrad 2/3</div>
-    <div class="desc">카메라·입력 토픽·텐서·주행 모델 계산</div>
-  </a>
-  <a class="card" href="2027-01-02-0840---Claude-UML-tinygrad-3.png">
-    <div class="title">8. tinygrad 3/3</div>
-    <div class="desc">출력 토픽과 받는 프로세스, 우리 코드, 운전자 모니터링</div>
+  <a class="thumb" href="1_nav_assist/2027-01-02-0815---Claude-UML-capnp-nav_assist-3.png">
+    <img src="1_nav_assist/2027-01-02-0815---Claude-UML-capnp-nav_assist-3.png" alt="내부 통신 capnp 3/3" loading="lazy">
+    <span>7. 내부 통신(capnp) 3/3 — Params·카메라 스트림</span>
   </a>
 </div>
-<p class="sub">
-  <img src="2027-01-02-0745---Claude-UML-classdiagram-nav_assist.png" alt="nav_assist 한 장 개요" style="max-width:100%;margin:8px 0;">
-  <img src="2027-01-02-0815---Claude-UML-capnp-nav_assist-1.png" alt="내부 통신 capnp 1/3" style="max-width:100%;margin:8px 0;">
-  <img src="2027-01-02-0815---Claude-UML-capnp-nav_assist-2.png" alt="내부 통신 capnp 2/3" style="max-width:100%;margin:8px 0;">
-  <img src="2027-01-02-0815---Claude-UML-capnp-nav_assist-3.png" alt="내부 통신 capnp 3/3" style="max-width:100%;margin:8px 0;">
-  <img src="2027-01-02-0840---Claude-UML-tinygrad-1.png" alt="tinygrad 1/3" style="max-width:100%;margin:8px 0;">
-  <img src="2027-01-02-0840---Claude-UML-tinygrad-2.png" alt="tinygrad 2/3" style="max-width:100%;margin:8px 0;">
-  <img src="2027-01-02-0840---Claude-UML-tinygrad-3.png" alt="tinygrad 3/3" style="max-width:100%;margin:8px 0;">
-  <img src="2027-01-01-2250---UML-classdiagram-nav_assist-1-개요.png" alt="nav_assist 개요" style="max-width:100%;margin:8px 0;">
-  <img src="2026-12-31-2101---UML-classdiagram-nav_assist-2-navd.png" alt="nav_assist navd" style="max-width:100%;margin:8px 0;">
-  <img src="2026-12-31-2101---UML-classdiagram-nav_assist-3-modeld.png" alt="nav_assist modeld" style="max-width:100%;margin:8px 0;">
-  <img src="2027-01-01-2250---UML-classdiagram-nav_assist-4-controlsd.png" alt="nav_assist controlsd" style="max-width:100%;margin:8px 0;">
-  <img src="2027-01-01-2250---UML-classdiagram-nav_assist-5-ui.png" alt="nav_assist UI" style="max-width:100%;margin:8px 0;">
-  <img src="2027-01-01-2250---TRN-판단흐름-limit_nav.png" alt="TRN 판단 흐름" style="max-width:100%;margin:8px 0;">
-</p>
+
+<h2 id="tinygrad">2. tinygrad · 주행 모델<code>2_tinygrad_model/</code></h2>
+<p class="h2desc">tinygrad 추론 엔진, 모델 학습, 신호등·제한속도 인식.</p>
+<div class="grid">
+  <a class="card" href="2_tinygrad_model/tinygrad.html">
+    <div class="title">tinygrad 추론 엔진</div>
+    <div class="desc">tinygrad가 하는 일과 연결되는 곳. 그림 3장 포함</div>
+  </a>
+  <a class="card" href="2_tinygrad_model/training.html">
+    <div class="title">학습 및 트레이닝 가이드</div>
+    <div class="desc">로컬·클라우드 학습이 어디에 해당하는지</div>
+  </a>
+  <a class="card" href="2_tinygrad_model/e2e_learning_and_replace.html">
+    <div class="title">e2e 학습과 model replace</div>
+    <div class="desc">입출력 크기 맞춤 · PC lab · 3X는 주행만</div>
+  </a>
+  <a class="card" href="2_tinygrad_model/traffic_light_speed_limit_check_byGrok.html">
+    <div class="title">신호등·제한속도 인식 점검</div>
+    <div class="desc">Experimental Mode 로그 분석</div>
+  </a>
+</div>
+<div class="thumbs">
+  <a class="thumb" href="2_tinygrad_model/2027-01-02-0840---Claude-UML-tinygrad-1.png">
+    <img src="2_tinygrad_model/2027-01-02-0840---Claude-UML-tinygrad-1.png" alt="tinygrad 1/3" loading="lazy">
+    <span>8. tinygrad 1/3 — 하는 일, 연결 개요, 빌드와 실행</span>
+  </a>
+  <a class="thumb" href="2_tinygrad_model/2027-01-02-0840---Claude-UML-tinygrad-2.png">
+    <img src="2_tinygrad_model/2027-01-02-0840---Claude-UML-tinygrad-2.png" alt="tinygrad 2/3" loading="lazy">
+    <span>8. tinygrad 2/3 — 카메라·입력 토픽·텐서·주행 모델 계산</span>
+  </a>
+  <a class="thumb" href="2_tinygrad_model/2027-01-02-0840---Claude-UML-tinygrad-3.png">
+    <img src="2_tinygrad_model/2027-01-02-0840---Claude-UML-tinygrad-3.png" alt="tinygrad 3/3" loading="lazy">
+    <span>8. tinygrad 3/3 — 출력 토픽과 받는 프로세스, 우리 코드, 운전자 모니터링</span>
+  </a>
+</div>
+
+<h2 id="basic">3. openpilot 기초<code>3_openpilot_기초/</code></h2>
+<p class="h2desc">처음 보는 사람을 위한 용어와 구조 설명.</p>
+<div class="grid">
+  <a class="card" href="3_openpilot_기초/primer_index.html">
+    <div class="title">기초 용어 가이드 (목차)</div>
+    <div class="desc">3D 공간, AI, 딥러닝, GPU/시스템 4편</div>
+  </a>
+  <a class="card" href="3_openpilot_기초/primer_1_geometry.html">
+    <div class="title">1. 3D 공간 &amp; 카메라 기초</div>
+    <div class="desc">좌표계, 카메라 투영</div>
+  </a>
+  <a class="card" href="3_openpilot_기초/primer_2_ai.html">
+    <div class="title">2. AI &amp; 신경망 기초</div>
+    <div class="desc">신경망 기본 개념</div>
+  </a>
+  <a class="card" href="3_openpilot_기초/primer_3_deeplearning.html">
+    <div class="title">3. 딥러닝 구조</div>
+    <div class="desc">층, 학습 구조</div>
+  </a>
+  <a class="card" href="3_openpilot_기초/primer_4_system.html">
+    <div class="title">4. GPU &amp; 시스템</div>
+    <div class="desc">GPU 연산과 시스템</div>
+  </a>
+  <a class="card" href="3_openpilot_기초/primer_ipc_messaging.html">
+    <div class="title">프로세스 · msgq · Cap'n Proto · 로그</div>
+    <div class="desc">openpilot 런타임 내부 통신(IPC) 기초</div>
+  </a>
+</div>
+
+<h2 id="car">4. 차량 제어 · panda<code>4_차량제어_panda/</code></h2>
+<p class="h2desc">저속 코너 조향과 현대차 저속 engage 관련 panda 안전 판단.</p>
+<div class="grid">
+  <a class="card" href="4_차량제어_panda/90deg_corner_steering_limits.html">
+    <div class="title">90도 외길에서 스티어링이 덜 도는 이유</div>
+    <div class="desc">가까운 코너만 저속 경로 조향 / 먼 15 m UI는 action 유지 / 고속 +20%</div>
+  </a>
+  <a class="card" href="4_차량제어_panda/mj_low_speed_steering.html">
+    <div class="title">저속 코너 곡률 변화율(jerk) 제한 12.0</div>
+    <div class="desc">LOW_SPEED_MAX_LAT_JERK 8.0 → 12.0. PATH_NEAR_TURN_MIN 0.08 유지. 비교 그림 포함 (md에서 html로 변환)</div>
+  </a>
+  <a class="card" href="4_차량제어_panda/PANDA_HYUNDAI_ENGAGE_UML.html">
+    <div class="title">현대차 저속 Engage / Always Lateral On — 데이터 흐름</div>
+    <div class="desc">panda 상태 → selfdrived 판단 → controlsMismatch, 현대 저속 가드 (md에서 html로 변환)</div>
+  </a>
+  <a class="card" href="4_차량제어_panda/PANDA_HYUNDAI_INTERFACE_CLASS_UML.html">
+    <div class="title">현대차 저속 Engage — 실제 클래스</div>
+    <div class="desc">CarState, SelfdriveD, EventName 클래스 다이어그램 (md에서 html로 변환)</div>
+  </a>
+</div>
+
+<h2 id="sim">5. 시뮬 (MetaDrive · 맥미니)<code>5_시뮬/</code></h2>
+<p class="h2desc">맥미니에서 돌리는 MetaDrive 시뮬 환경.</p>
+<div class="thumbs">
+  <a class="thumb" href="5_시뮬/2027-01-01-1911---시뮬환경-맥미니.png">
+    <img src="5_시뮬/2027-01-01-1911---시뮬환경-맥미니.png" alt="시뮬 환경 맥미니" loading="lazy">
+    <span>시뮬 환경 — 맥미니</span>
+  </a>
+  <a class="thumb" href="5_시뮬/2027-01-01-1911---시뮬구조-MetaDrive브리지.png">
+    <img src="5_시뮬/2027-01-01-1911---시뮬구조-MetaDrive브리지.png" alt="시뮬 구조 MetaDrive 브리지" loading="lazy">
+    <span>시뮬 구조 — MetaDrive 브리지(bridge)</span>
+  </a>
+</div>
+
+<h2 id="log">9. 작업 기록<code>9_작업기록/</code></h2>
+<p class="h2desc">변경 요약, 장애 수정 로그, upstream 머지 기록.</p>
+<div class="grid">
+  <a class="card" href="9_작업기록/changelog.html">
+    <div class="title">Feature summary (변경 요약)</div>
+    <div class="desc">openpilot_mj_develop 변경 요약</div>
+  </a>
+  <a class="card" href="9_작업기록/fix_2026-09-07-software-version-git-sha.html">
+    <div class="title">3X 소프트웨어 버전 SHA</div>
+    <div class="desc">git pull 후 Current Version / Fork Version — 2026-09-07</div>
+  </a>
+  <a class="card" href="9_작업기록/fix_2026-09-06-slowspeedengage-ui-boot.html">
+    <div class="title">3X 화면 안 뜸 — SlowSpeedEngage</div>
+    <div class="desc">UnknownKeyName + Toggles KeyError 후속 — 2026-09-06</div>
+  </a>
+  <a class="card" href="9_작업기록/fix_2026-07-12-0110---openpilot_unavailable.html">
+    <div class="title">AOL unavailable 수정 로그</div>
+    <div class="desc">upstream merge 후 ALWAYS_ON_LATERAL — 초보용 해설</div>
+  </a>
+  <a class="card" href="9_작업기록/upstream_merge_log.html">
+    <div class="title">Upstream merge &amp; build fix log</div>
+    <div class="desc">2026-07-11</div>
+  </a>
+</div>
 
 <footer>abraxas4/openpilot_mj_develop &middot; docs_abraxas4</footer>
 </div>

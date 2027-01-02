@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>저속 코너 곡률 변화율(jerk) 제한: LOW_SPEED_MAX_LAT_JERK 8.0 → 12.0</title>
+<style>
+  :root{--bg:#0d1117;--card:#161b22;--border:#30363d;--text:#e6edf3;--muted:#8b949e;
+        --accent:#58a6ff;--green:#3fb950;--red:#f85149;--orange:#d29922;--purple:#bc8cff;
+        --node:#1c2333;--node-ui:#13233a;--node-lat:#1a2430;--node-warn:#2a1f12;--node-bad:#2a1518;}
+  *{margin:0;padding:0;box-sizing:border-box;}
+  body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;
+       background:var(--bg);color:var(--text);line-height:1.8;padding:48px 20px;}
+  .container{max-width:980px;margin:0 auto;}
+  h1{font-size:1.7rem;margin-bottom:6px;
+     background:linear-gradient(90deg,var(--orange),var(--red));
+     -webkit-background-clip:text;-webkit-text-fill-color:transparent;}
+  .subtitle{color:var(--muted);margin-bottom:36px;font-size:0.88rem;}
+  .subtitle code{background:var(--card);padding:2px 8px;border-radius:4px;
+    font-size:0.8rem;border:1px solid var(--border);}
+  h2{font-size:1.15rem;margin:44px 0 12px;padding-bottom:8px;border-bottom:1px solid var(--border);}
+  h3{font-size:0.95rem;color:var(--accent);margin:18px 0 8px;}
+  p{color:var(--muted);font-size:0.87rem;margin-bottom:10px;}
+  ul,ol{margin:8px 0 14px 22px;color:var(--muted);font-size:0.87rem;}
+  li{margin-bottom:6px;}
+  strong{color:var(--text);}
+  code{font-family:'SFMono-Regular',Consolas,monospace;font-size:0.82em;
+       background:rgba(88,166,255,0.08);padding:1px 5px;border-radius:3px;}
+  a{color:var(--accent);}
+  .card{background:var(--card);border:1px solid var(--border);border-radius:8px;
+        padding:18px 22px;margin:14px 0;}
+  pre{font-family:'SFMono-Regular',Consolas,monospace;font-size:0.74rem;
+      background:#010409;border:1px solid var(--border);border-radius:6px;
+      padding:14px 16px;overflow-x:auto;color:var(--muted);margin:12px 0;line-height:1.55;
+      white-space:pre;}
+  pre .c{color:#6e7681;font-style:italic;}
+  pre .g{color:var(--green);}
+  pre .a{color:var(--accent);}
+  pre .o{color:var(--orange);}
+  pre .r{color:var(--red);}
+  .note{background:#0d1f0d;border:1px solid #2ea043;border-left:4px solid #3fb950;
+        border-radius:0 8px 8px 0;padding:16px 20px;margin:16px 0;}
+  .note-title{font-size:0.78rem;font-weight:700;color:#3fb950;
+               text-transform:uppercase;letter-spacing:0.5px;margin-bottom:10px;}
+  .note p,.note li{color:#a5d6a7;font-size:0.83rem;margin-bottom:6px;}
+  .note ul{margin-left:18px;}
+  .note strong{color:#e6edf3;}
+  .note code{background:rgba(63,185,80,0.15);color:#3fb950;}
+  .warn{background:#241c0d;border:1px solid #9e6a03;border-left:4px solid var(--orange);
+        border-radius:0 8px 8px 0;padding:16px 20px;margin:16px 0;}
+  .warn-title{font-size:0.78rem;font-weight:700;color:var(--orange);
+               text-transform:uppercase;letter-spacing:0.5px;margin-bottom:10px;}
+  .warn p,.warn li{color:#e3c78a;font-size:0.83rem;margin-bottom:6px;}
+  .warn ul{margin-left:18px;color:#e3c78a;}
+  .warn strong{color:var(--text);}
+  .warn code{background:rgba(210,153,34,0.15);color:var(--orange);padding:1px 5px;border-radius:3px;}
+  .toc{background:var(--card);border:1px solid var(--border);border-radius:8px;
+       padding:16px 22px;margin:8px 0 28px;}
+  .toc a{color:var(--accent);text-decoration:none;font-size:0.85rem;}
+  .toc a:hover{text-decoration:underline;}
+  .toc ol{margin:6px 0 0 18px;}
+  .toc li{margin-bottom:4px;}
+  table{width:100%;border-collapse:collapse;font-size:0.83rem;margin:12px 0;}
+  td,th{padding:8px 12px;border:1px solid var(--border);vertical-align:top;text-align:left;}
+  th{background:var(--card);color:var(--muted);}
+  tr:nth-child(even) td{background:rgba(255,255,255,0.02);}
+  footer{margin-top:56px;padding-top:16px;border-top:1px solid var(--border);
+         color:var(--muted);font-size:0.78rem;text-align:center;}
+  .badge{display:inline-block;font-size:0.68rem;font-weight:700;padding:2px 8px;
+          border-radius:10px;margin-right:4px;}
+  .b-symptom{background:rgba(248,81,73,0.12);color:var(--red);}
+  .b-root{background:rgba(188,140,255,0.15);color:var(--purple);}
+  .b-ok{background:rgba(63,185,80,0.15);color:var(--green);}
+  .b-warn{background:rgba(210,153,34,0.15);color:var(--orange);}
+  .b-info{background:rgba(88,166,255,0.15);color:var(--accent);}
+  .abbr{white-space:nowrap;}
+  .abbr .full{color:var(--muted);font-weight:400;font-size:0.92em;}
+
+  /* flowcharts */
+  .flow{background:#010409;border:1px solid var(--border);border-radius:8px;
+        padding:22px 16px;margin:16px 0;overflow-x:auto;}
+  .flow-caption{color:var(--muted);font-size:0.78rem;text-align:center;margin-top:4px;margin-bottom:14px;}
+  .flow-col{display:flex;flex-direction:column;align-items:center;gap:0;min-width:280px;}
+  .flow-row{display:flex;justify-content:center;gap:18px;flex-wrap:wrap;align-items:stretch;}
+  .node{background:var(--node);border:1px solid var(--border);border-radius:8px;
+        padding:10px 14px;max-width:340px;min-width:220px;text-align:center;}
+  .node .t{font-size:0.84rem;font-weight:650;color:var(--text);line-height:1.4;}
+  .node .d{font-size:0.74rem;color:var(--muted);margin-top:4px;line-height:1.45;}
+  .node.ui{background:var(--node-ui);border-color:#1f4b7a;}
+  .node.lat{background:var(--node-lat);border-color:#2ea043;}
+  .node.warn{background:var(--node-warn);border-color:#9e6a03;}
+  .node.bad{background:var(--node-bad);border-color:#6e2b2b;}
+  .node.decision{border-radius:18px;border-color:var(--purple);background:#1b1630;}
+  .node.start{border-color:var(--accent);}
+  .node.ok{border-color:var(--green);background:#102216;}
+  .arrow{color:var(--muted);font-size:1.1rem;padding:6px 0;text-align:center;line-height:1.2;}
+  .arrow span{display:block;font-size:0.7rem;color:var(--orange);margin-top:2px;}
+  .split{display:flex;justify-content:center;gap:24px;width:100%;flex-wrap:wrap;margin-top:4px;}
+  .split > .flow-col{flex:1;max-width:420px;}
+  .join-label{font-size:0.72rem;color:var(--orange);text-align:center;margin:8px 0 4px;}
+  .legend{display:flex;flex-wrap:wrap;gap:10px 16px;justify-content:center;
+          margin:8px 0 4px;font-size:0.74rem;color:var(--muted);}
+  .legend i{display:inline-block;width:10px;height:10px;border-radius:3px;
+            margin-right:6px;border:1px solid var(--border);vertical-align:middle;}
+  .file{font-family:'SFMono-Regular',Consolas,monospace;font-size:0.71rem;
+        background:rgba(88,166,255,0.08);color:var(--accent);padding:2px 8px;border-radius:4px;}
+  .files{margin-top:8px;display:flex;flex-wrap:wrap;gap:6px;}
+  @media (max-width:640px){
+    .node{min-width:0;max-width:100%;width:100%;}
+    .split > .flow-col{max-width:100%;}
+  }
+
+  .crumb{font-size:0.8rem;margin-bottom:14px;}
+  .crumb a{text-decoration:none;}
+  figure{margin:14px 0;}
+  figure img{max-width:100%;background:#fff;border:1px solid var(--border);border-radius:8px;}
+  figcaption{color:var(--muted);font-size:0.76rem;text-align:center;margin-top:4px;}
+  .uml{display:flex;flex-wrap:wrap;gap:14px;justify-content:center;}
+  .cls{background:var(--card);border:1px solid var(--border);border-radius:8px;min-width:250px;max-width:360px;flex:1;overflow:hidden;}
+  .cls .hd{background:#1c2333;border-bottom:1px solid var(--border);padding:8px 12px;text-align:center;font-weight:700;font-size:0.86rem;color:var(--text);}
+  .cls .st{display:block;font-weight:400;font-size:0.72rem;color:var(--purple);}
+  .cls .bd{padding:8px 12px;font-family:'SFMono-Regular',Consolas,monospace;font-size:0.74rem;color:var(--muted);line-height:1.7;}
+  .cls .bd b{color:var(--accent);font-weight:400;}
+  .cls .path{padding:4px 12px 8px;font-size:0.68rem;color:var(--muted);border-top:1px dashed var(--border);}
+  .rel{display:flex;align-items:center;justify-content:center;color:var(--orange);font-size:0.76rem;min-width:90px;text-align:center;flex-direction:column;}
+  .rel .big{font-size:1.4rem;color:var(--muted);line-height:1;}
+</style>
+</head>
+<body>
+<div class="container">
+<p class="crumb"><a href="../index.html">← docs_abraxas4 목차</a></p>
+
+<h1>저속 코너 곡률 변화율(jerk) 제한: <code>LOW_SPEED_MAX_LAT_JERK</code> 8.0 → 12.0</h1>
+<p class="subtitle">파일 <code>openpilot/selfdrive/controls/lib/drive_helpers.py</code> · 기준 로그 <code>000003ee</code> · 현재 main <code>42f8fa0</code> 코드와 대조함</p>
+
+<div class="note">
+  <div class="note-title">한 줄 요약</div>
+  <ul>
+    <li>저속 코너에서 목표 곡률(curvature)까지 <strong>감아 올리는 속도</strong>를 빠르게 함: 30 km/h 이하 횡저크(lateral jerk) 상한 8.0 → <strong>12.0 m/s³</strong>.</li>
+    <li>경로 추종을 <strong>언제 시작하는지</strong>(<code>PATH_NEAR_TURN_MIN</code> 0.08)는 그대로 → 뒷바퀴 보호 동작 유지.</li>
+    <li>관련 문서: <a href="90deg_corner_steering_limits.html">90도 외길에서 스티어링이 덜 도는 이유</a></li>
+  </ul>
+</div>
+
+<figure>
+  <a href="images/mj_low_speed_jerk_limit.svg"><img src="images/mj_low_speed_jerk_limit.svg" alt="저속 코너 곡률 변화율 제한 비교"></a>
+  <figcaption>자전거 모델(bicycle model)로 계산한 궤적·곡률. 12.2 km/h, 경로 추종 시작 시 목표 곡률 0.280으로 계단 입력, 코너 끝에서 직진 복귀. 누르면 원본 SVG.</figcaption>
+</figure>
+
+<h2>1. 무엇이 바뀌나</h2>
+<ul>
+  <li>경로 추종이 켜진 뒤 목표 곡률까지 <strong>감아 올리는 속도</strong>가 빨라짐</li>
+  <li>경로 추종을 <strong>언제 시작하는지</strong>(<code>PATH_NEAR_TURN_MIN</code>)는 그대로 → 뒷바퀴 보호 동작 유지</li>
+  <li>30 km/h 이하: 8.0 → 12.0 m/s³</li>
+  <li>30~80 km/h: 직선 보간(linear interpolation)이라 같이 올라감</li>
+  <li>80 km/h 이상: 6.0 m/s³ 그대로</li>
+</ul>
+
+<h2>2. 파라미터 표</h2>
+<table>
+  <thead><tr><th>파라미터</th><th>파일</th><th>이전</th><th>이후 (현재 코드)</th><th>역할</th></tr></thead>
+  <tbody>
+    <tr><td><code>PATH_NEAR_TURN_MIN</code></td><td><code>drive_helpers.py</code></td><td>0.08</td><td>0.08 (변경 없음)</td><td>4 m 앞 경로 곡률 <code>|k_near| ≥ 0.08</code>일 때만 경로 추종 시작. 15 m 앞 UI 커브를 보고 일찍 꺾어 뒷바퀴가 안쪽 코너에 닿는 것을 막음</td></tr>
+    <tr><td><code>LOW_SPEED_MAX_LAT_JERK</code></td><td><code>drive_helpers.py</code></td><td>8.0 m/s³</td><td><strong>12.0 m/s³</strong></td><td>30 km/h 이하 횡저크 상한. 곡률을 얼마나 빨리 올릴 수 있는지 결정</td></tr>
+    <tr><td><code>MAX_LATERAL_JERK</code></td><td><code>drive_helpers.py</code></td><td>5.0 m/s³</td><td>5.0 m/s³ (변경 없음)</td><td>EU 기준 횡저크. 고속 상한의 기준값</td></tr>
+    <tr><td><code>HIGH_SPEED_LIMIT_SCALE</code></td><td><code>drive_helpers.py</code></td><td>1.20</td><td>1.20 (변경 없음)</td><td>80 km/h 이상 상한 = 기준값 × 1.20 (저크 5.0 → 6.0 m/s³, 횡가속도 3.0 → 3.6 m/s²)</td></tr>
+    <tr><td><code>V_LIMIT_LOW</code></td><td><code>drive_helpers.py</code></td><td>30 km/h</td><td>30 km/h (변경 없음)</td><td>이 속도 이하는 저속 상한 그대로</td></tr>
+    <tr><td><code>V_LIMIT_HIGH</code></td><td><code>drive_helpers.py</code></td><td>80 km/h</td><td>80 km/h (변경 없음)</td><td>이 속도 이상은 고속 상한 그대로. 30~80 km/h는 직선 보간</td></tr>
+    <tr><td><code>LOW_SPEED_MAX_LAT_ACCEL</code></td><td><code>drive_helpers.py</code></td><td>5.0 m/s²</td><td>5.0 m/s² (변경 없음)</td><td>30 km/h 이하 횡가속도(lateral acceleration) 상한. 곡률 크기 상한 (<code>|κ| ≤ a / v²</code>)</td></tr>
+    <tr><td><code>LOW_SPEED_MAX_CURVATURE</code></td><td><code>drive_helpers.py</code></td><td>0.35</td><td>0.35 (변경 없음)</td><td>30 km/h 이하 최대 곡률 (반경 약 2.9 m)</td></tr>
+  </tbody>
+</table>
+
+<h2>3. 계산식</h2>
+<pre>t = clip((v - V_LIMIT_LOW) / (V_LIMIT_HIGH - V_LIMIT_LOW), 0, 1)
+scheduled_lat_jerk_limit(v) = LOW_SPEED_MAX_LAT_JERK * (1 - t) + MAX_LATERAL_JERK * HIGH_SPEED_LIMIT_SCALE * t
+
+max_curvature_rate = scheduled_lat_jerk_limit(v) / v^2      (v는 최소 1.0 m/s, MIN_SPEED)
+Δκ_max = max_curvature_rate * 0.01                          (제어 주기 DT_CTRL = 10 ms)</pre>
+<ul>
+  <li><code>clip_curvature()</code>가 매 10 ms마다 목표 곡률을 이전 곡률 ± <code>Δκ_max</code> 안으로 자름</li>
+</ul>
+
+<h2>4. 속도별 변화율 상한</h2>
+<table>
+  <thead><tr><th>속도</th><th>이전 (8.0)</th><th>이후 (12.0)</th></tr></thead>
+  <tbody>
+    <tr><td>≤ 30 km/h</td><td>8.0 m/s³</td><td>12.0 m/s³</td></tr>
+    <tr><td>40 km/h</td><td>7.6 m/s³</td><td>10.8 m/s³</td></tr>
+    <tr><td>50 km/h</td><td>7.2 m/s³</td><td>9.6 m/s³</td></tr>
+    <tr><td>60 km/h</td><td>6.8 m/s³</td><td>8.4 m/s³</td></tr>
+    <tr><td>70 km/h</td><td>6.4 m/s³</td><td>7.2 m/s³</td></tr>
+    <tr><td>≥ 80 km/h</td><td>6.0 m/s³</td><td>6.0 m/s³ (변화 없음)</td></tr>
+  </tbody>
+</table>
+
+<h2>5. 목표 곡률까지 올리는 시간·거리 (곡률 0에서 시작)</h2>
+<table>
+  <thead><tr><th>속도</th><th>목표 곡률</th><th>8.0: 시간</th><th>8.0: 거리</th><th>12.0: 시간</th><th>12.0: 거리</th></tr></thead>
+  <tbody>
+    <tr><td>12.2 km/h</td><td>0.280</td><td>0.40 s (40프레임)</td><td>1.36 m</td><td>0.27 s (27프레임)</td><td>0.91 m</td></tr>
+    <tr><td>20 km/h</td><td>0.150</td><td>0.58 s (58프레임)</td><td>3.22 m</td><td>0.39 s (39프레임)</td><td>2.14 m</td></tr>
+    <tr><td>30 km/h</td><td>0.072</td><td>0.63 s (62프레임)</td><td>5.21 m</td><td>0.42 s (42프레임)</td><td>3.47 m</td></tr>
+  </tbody>
+</table>
+<ul>
+  <li>시간은 <code>목표 곡률 / (jerk / v²)</code>로 계산한 이론값. 실제로는 목표 곡률이 계속 바뀜</li>
+</ul>
+
+<h2>6. 로그 근거 (<code>000003ee</code>)</h2>
+<ul>
+  <li>변화율(jerk) 제한에 걸린 프레임: 1,297프레임 (약 13초)</li>
+  <li>횡가속도 상한(<code>LOW_SPEED_MAX_LAT_ACCEL</code>)에 걸린 프레임: 0</li>
+  <li>최대 곡률 상한(<code>LOW_SPEED_MAX_CURVATURE</code>)에 걸린 프레임: 0</li>
+  <li>세그먼트 1, 77.9초, 12.2 km/h 코너 사례: 목표 곡률 0.280까지 올라가는 동안 변화율 제한이 걸림</li>
+  <li>결론: 저속 코너에서 조향을 늦추는 것은 곡률 크기 상한이 아니라 변화율 제한 → 변화율 상한을 올리는 것이 1순위</li>
+</ul>
+
+<h2>7. 확인할 점</h2>
+<ul>
+  <li>직진·완만한 구간에서도 저속 변화율 상한이 같이 올라가므로 핸들 반응이 조금 빨라질 수 있음</li>
+  <li>현대 안전 토크 상한(<code>STEER_MAX</code>, 대부분 현대·기아 기본 384)과 토크 레이트(torque rate) 제한은 그대로</li>
+</ul>
+
+<footer>openpilot_mj_develop · docs_abraxas4 · 저속 코너 곡률 변화율 제한 · <a href="../index.html">목차</a></footer>
+</div>
+</body>
+</html>
