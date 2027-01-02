@@ -20,7 +20,10 @@ MIN_HOLD_S = 1.0
 RELEASE_RATE = 0.5
 GAS_PRESS_ON = 0.35
 GAS_PRESS_OFF = 0.55
-TIME_GAP_S = 1.8
+LEAD_SLOWER_MS = 1.0
+LEAD_TTC_S = 15.0
+MODEL_DECEL_DROP_MS = 1.5
+GAS_PRESS_INDEX = 1
 DOWNHILL_SLOPE = -0.02
 DOWNHILL_SPEED_FRAC = 0.80
 PARAM_CACHE_S = 1.0
@@ -51,13 +54,17 @@ def gas_press_prob(model) -> float | None:
     probs = list(model.meta.disengagePredictions.gasPressProbs)
   except (AttributeError, TypeError):
     return None
-  vals = [float(p) for p in probs if math.isfinite(float(p))]
-  if not vals:
+  if len(probs) <= GAS_PRESS_INDEX:
     return None
-  return vals[0]
+  try:
+    prob = float(probs[GAS_PRESS_INDEX])
+  except (TypeError, ValueError):
+    return None
+  return prob if math.isfinite(prob) else None
 
 
-def lead_closing(lead, v_ego: float, time_gap_s: float = TIME_GAP_S) -> bool:
+def lead_closing(lead, v_ego: float) -> bool:
+  """True only when the lead is at least 1 m/s slower and closes within 15 s."""
   try:
     if not bool(lead.present):
       return False
@@ -65,29 +72,32 @@ def lead_closing(lead, v_ego: float, time_gap_s: float = TIME_GAP_S) -> bool:
     d_rel = float(lead.dRel)
   except (AttributeError, TypeError, ValueError):
     return False
-  if v_rel >= 0.0 or v_ego <= 0.1:
+  if v_rel > -LEAD_SLOWER_MS or d_rel <= 0.0:
     return False
-  return d_rel < float(v_ego) * float(time_gap_s) or (d_rel / max(-v_rel, 0.1)) < 15.0
+  return (d_rel / -v_rel) < LEAD_TTC_S
 
 
 def model_predicts_decel(model, v_ego: float) -> bool:
-  try:
-    if float(model.action.desiredAcceleration) < -0.3:
-      return True
-  except (AttributeError, TypeError, ValueError):
-    pass
+  """True when the model predicts a slowdown beyond the coast threshold."""
   try:
     ts = list(model.velocity.t)
     vs = list(model.velocity.x)
   except (AttributeError, TypeError):
-    return False
+    ts, vs = [], []
+  dropped = False
   for t, v in zip(ts, vs, strict=False):
     try:
-      if 0.5 <= float(t) <= 6.0 and float(v) <= float(v_ego) - 1.0:
-        return True
+      if 0.5 <= float(t) <= 6.0 and float(v) <= float(v_ego) - MODEL_DECEL_DROP_MS:
+        dropped = True
+        break
     except (TypeError, ValueError):
       continue
-  return False
+  if not dropped:
+    return False
+  try:
+    return float(model.action.desiredAcceleration) <= -0.4
+  except (AttributeError, TypeError, ValueError):
+    return True
 
 
 def fade_scale(v_kph: float) -> float:
