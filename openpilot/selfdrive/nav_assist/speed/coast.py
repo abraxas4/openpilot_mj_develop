@@ -181,10 +181,14 @@ class CoastCap:
 
   def _coast_wanted(self, sm, cs, model, v_ego) -> bool:
     prob = gas_press_prob(model)
-    if self._active:
-      gas_low = prob is None or prob < GAS_PRESS_OFF
+    # Missing or empty gasPressProbs must not keep coast latched. That signal
+    # simply does not gate coasting until a probability is present again.
+    if prob is None:
+      gas_low = False
+    elif self._active:
+      gas_low = prob < GAS_PRESS_OFF
     else:
-      gas_low = prob is not None and prob < GAS_PRESS_ON
+      gas_low = prob < GAS_PRESS_ON
     lead = None
     try:
       lead = sm['radarState'].leadOne
@@ -194,7 +198,7 @@ class CoastCap:
     decel = model_predicts_decel(model, v_ego)
     if self._active:
       return gas_low or closing or decel
-    return (prob is not None and prob < GAS_PRESS_ON) or closing or decel
+    return gas_low or closing or decel
 
   def _update_hysteresis(self, want: bool) -> None:
     if want:

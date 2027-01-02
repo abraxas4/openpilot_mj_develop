@@ -103,6 +103,31 @@ def test_fade_below_18_and_switch_off():
   assert on.apply(-1.5, _sm(pitch=-0.03), None) == -1.5
 
 
+def test_missing_gas_press_probs_releases_coast():
+  coast = CoastCap(_Params(True), clock=lambda: 1.0, dt=DT_MDL)
+  lead = SimpleNamespace(present=True, vRel=-3.0, dRel=15.0)
+  sm = _sm(lead=lead, model=_model(prob=0.1, accel=0.1, v=25.0))
+  for _ in range(int(0.5 / DT_MDL)):
+    coast.cap(sm)
+  assert coast._active
+  missing = _model(prob=0.1, accel=0.1, v=25.0)
+  missing.meta.disengagePredictions.gasPressProbs = []
+  clear = _sm(lead=SimpleNamespace(present=False, vRel=0.0, dRel=100.0), model=missing)
+  for _ in range(int(2.0 / DT_MDL)):
+    coast.cap(clear)
+  assert not coast._active
+  absent = _model(prob=0.1, accel=0.1, v=25.0)
+  absent.meta.disengagePredictions = SimpleNamespace()
+  coast2 = CoastCap(_Params(True), clock=lambda: 1.0, dt=DT_MDL)
+  for _ in range(int(0.5 / DT_MDL)):
+    coast2.cap(sm)
+  assert coast2._active
+  clear_absent = _sm(lead=SimpleNamespace(present=False, vRel=0.0, dRel=100.0), model=absent)
+  for _ in range(int(2.0 / DT_MDL)):
+    coast2.cap(clear_absent)
+  assert not coast2._active
+
+
 def test_normal_following_coast_duty_stays_low():
   coast = CoastCap(_Params(True), clock=lambda: 1.0, dt=DT_MDL)
   v = 25.0
