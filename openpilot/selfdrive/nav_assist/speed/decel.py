@@ -9,12 +9,16 @@ from openpilot.selfdrive.nav_assist.common.maneuver import turn_direction
 
 TOGGLE_PARAM = 'NavTurnSpeedEnabled'
 TARGET_TURN_MS = 17.5 / 3.6
+FLOOR_TURN_MS = 12.0 / 3.6
+HOLD_HYST_MS = 0.3 / 3.6
 TURN_DECEL_MIN = -1.3
 TURN_ENTRY_M = 45.0
 TURN_JERK = 1.0
+TURN_EXIT_M = -5.0
+MANEUVER_JUMP_M = 25.0
+CAP_RELEASE = 0.5
 CURVE_LAT_ACCEL = 1.4
 STRAIGHT_K = 0.002
-CURVE_SMOOTH = 0.25
 NAV_STALE_S = 2.5
 PARAM_CACHE_S = 1.0
 # Approach speed km/h -> metres before the maneuver to begin slowing.
@@ -83,28 +87,41 @@ def model_curve_cap(model, v_ego: float) -> float | None:
   return max(best, TURN_DECEL_MIN)
 
 
-def smooth_curve_cap(prev: float | None, raw: float | None) -> float | None:
-  """Blend the curve cap so a single noisy frame cannot jump the command."""
+def jerk_limit_cap(prev: float | None, raw: float | None, dt: float, jerk: float = TURN_JERK) -> float | None:
+  """Move the cap by at most jerk*dt, including the ramp in and the ramp out."""
+  step = float(jerk) * max(float(dt), 0.0)
   if raw is None:
     if prev is None:
       return None
-    eased = prev + CURVE_SMOOTH
-    return None if eased >= -0.02 else eased
-  if prev is None:
-    return raw
-  return prev + CURVE_SMOOTH * (raw - prev)
+    eased = float(prev) + step
+    return None if eased >= CAP_RELEASE else eased
+  raw = float(raw)
+  start = 0.0 if prev is None else float(prev)
+  return max(start - step, min(start + step, raw))
 
 
 def turn_accel_cap(v_ego: float, distance_m: float, begin_m: float, target_ms: float = TARGET_TURN_MS) -> float | None:
   """Slow so the car is at the turn speed by 45 m before the nav point."""
-  if distance_m > begin_m or distance_m < -5.0:
+  if distance_m > begin_m or distance_m < TURN_EXIT_M:
     return None
   if v_ego <= target_ms:
     return None
-  remain = float(distance_m) - TURN_ENTRY_M
-  if remain <= 1.0:
-    return TURN_DECEL_MIN
+  remain = max(float(distance_m) - TURN_ENTRY_M, 1.0)
   accel = required_accel(v_ego, target_ms, remain)
+  return max(accel, TURN_DECEL_MIN)
+
+
+def turn_hold_cap(v_ego: float, distance_m: float, target_ms: float = TARGET_TURN_MS) -> float | None:
+  """Keep the turn speed until the maneuver is passed. Never slow below the floor."""
+  if float(distance_m) < TURN_EXIT_M:
+    return None
+  v = float(v_ego)
+  if v <= FLOOR_TURN_MS:
+    return None
+  if v <= float(target_ms) + HOLD_HYST_MS:
+    return 0.0
+  remain = max(float(distance_m) - TURN_ENTRY_M, 8.0)
+  accel = required_accel(v, target_ms, remain)
   return max(accel, TURN_DECEL_MIN)
 
 
@@ -118,10 +135,15 @@ class TurnSpeedCap:
     self._param_t = -1e9
     self._latched = False
     self._failed_logged = False
-    self._cancel_key = None
+    self._cancel_id = None
     self._curve_cap = None
     self._turn_cap_prev = None
     self._cap_t = None
+    self._holding = False
+    self._begin_m = None
+    self._maneuver_id = 0
+    self._last_key = None
+    self._last_dist = None
 
   def cap(self, sm) -> float | None:
     if self._latched:
@@ -139,59 +161,85 @@ class TurnSpeedCap:
     now = float(self._clock())
     self._read_params(now)
     if not self._enabled:
-      self._cancel_key = None
+      self._reset_turn()
       self._curve_cap = None
       self._turn_cap_prev = None
       self._cap_t = None
       return None
     cs = sm['carState']
     v_ego = float(cs.vEgo)
+    dt = 0.05 if self._cap_t is None else max(0.01, min(0.2, now - self._cap_t))
+    self._cap_t = now
     caps = []
-    self._curve_cap = smooth_curve_cap(self._curve_cap, model_curve_cap(sm['modelV2'], v_ego))
+    raw_curve = model_curve_cap(sm['modelV2'], v_ego)
+    if v_ego <= FLOOR_TURN_MS and raw_curve is not None and raw_curve < 0.0:
+      raw_curve = None
+    self._curve_cap = jerk_limit_cap(self._curve_cap, raw_curve, dt)
     if self._curve_cap is not None:
       caps.append(self._curve_cap)
-    turn = self._jerk_limit(self._turn_cap(sm, cs, v_ego, now), now)
+    turn = jerk_limit_cap(self._turn_cap_prev, self._turn_cap(sm, cs, v_ego, now), dt)
+    self._turn_cap_prev = turn
     if turn is not None:
       caps.append(turn)
     if not caps:
       return None
     return min(caps)
 
-  def _jerk_limit(self, raw: float | None, now: float) -> float | None:
-    dt = 0.05 if self._cap_t is None else max(0.01, min(0.2, now - self._cap_t))
-    self._cap_t = now
-    if raw is None:
-      self._turn_cap_prev = None
-      return None
-    if self._turn_cap_prev is None:
-      # Do not jump straight to the floor on the first frame.
-      limited = max(raw, -TURN_JERK * dt)
-    else:
-      limited = max(raw, self._turn_cap_prev - TURN_JERK * dt)
-    self._turn_cap_prev = limited
-    return limited
-
   def _turn_cap(self, sm, cs, v_ego, now) -> float | None:
     instr, sent, key = self._read_nav(sm, now)
     if instr is None:
-      self._cancel_key = None
+      self._reset_turn()
       return None
     direction = turn_direction(getattr(instr, 'maneuverType', ''), getattr(instr, 'maneuverModifier', ''))
     if direction == 0:
-      self._cancel_key = None
+      self._reset_turn()
       return None
+    age = max(0.0, now - sent)
+    dist = float(instr.maneuverDistance) - v_ego * age
+    self._sync_maneuver(key, dist)
     left = bool(getattr(cs, 'leftBlinker', False))
     right = bool(getattr(cs, 'rightBlinker', False))
     match = (direction > 0 and right and not left) or (direction < 0 and left and not right)
     if not match:
+      self._holding = False
       return None
     if bool(getattr(cs, 'gasPressed', False)):
-      self._cancel_key = key
-    if self._cancel_key == key:
+      self._cancel_id = self._maneuver_id
+    if self._cancel_id == self._maneuver_id:
+      self._holding = False
       return None
-    age = max(0.0, now - sent)
-    dist = float(instr.maneuverDistance) - v_ego * age
-    return turn_accel_cap(v_ego, dist, turn_begin_m(v_ego * 3.6))
+    begin_now = turn_begin_m(v_ego * 3.6)
+    if self._begin_m is None or begin_now > self._begin_m:
+      self._begin_m = begin_now
+    if not self._holding:
+      if dist > self._begin_m or dist < TURN_EXIT_M:
+        return None
+      self._holding = True
+    if dist < TURN_EXIT_M:
+      self._holding = False
+      return None
+    # Once the approach has started, keep a hold cap until the maneuver is passed.
+    # Braking eases off inside the hysteresis band so the jerk ramp does not
+    # carry the speed well below the turn target.
+    return turn_hold_cap(v_ego, dist)
+
+  def _sync_maneuver(self, key, dist: float) -> None:
+    jumped = self._last_dist is not None and dist > self._last_dist + MANEUVER_JUMP_M
+    changed = self._last_key is not None and key != self._last_key
+    if jumped or changed:
+      self._maneuver_id += 1
+      self._holding = False
+      self._begin_m = None
+      self._cancel_id = None
+    self._last_key = key
+    self._last_dist = float(dist)
+
+  def _reset_turn(self) -> None:
+    self._cancel_id = None
+    self._holding = False
+    self._begin_m = None
+    self._last_key = None
+    self._last_dist = None
 
   def _read_nav(self, sm, now):
     try:

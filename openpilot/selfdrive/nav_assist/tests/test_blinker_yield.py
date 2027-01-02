@@ -103,6 +103,16 @@ def test_fade_back_over_half_second():
   assert mid == -0.009
 
 
+def test_blinker_off_does_not_add_curvature_at_crawl_speed():
+  y = BlinkerYield(_Params(True))
+  cs = _cs(rightBlinker=False, leftBlinker=False, vEgo=5.0 / 3.6, steeringTorque=-120.0)
+  # Large measured curvature must not replace the incoming TRN command.
+  assert y.apply(0.052, cs, _sm(), 0.114, True) == 0.052
+  hands = BlinkerYield(_Params(True))
+  cs_turn = _cs(vEgo=5.0 / 3.6, steeringTorque=0.0, steeringPressed=False)
+  assert hands.apply(0.052, cs_turn, _sm(), 0.114, True) == 0.052
+
+
 def test_hook_chain_yields_after_trn_passthrough():
   hook = NavTurnAssistHook.__new__(NavTurnAssistHook)
   hook._assist = SimpleNamespace(update=lambda k, *a, **kws: k, fail_fade=lambda k: k)

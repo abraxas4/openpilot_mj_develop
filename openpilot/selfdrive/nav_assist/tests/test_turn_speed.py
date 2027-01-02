@@ -6,8 +6,9 @@ from types import SimpleNamespace
 
 from openpilot.selfdrive.nav_assist.longitudinal_hook import NavLongitudinalHook
 from openpilot.selfdrive.nav_assist.speed.decel import (
-  TARGET_TURN_MS, TURN_DECEL_MIN, TurnSpeedCap, curve_target_speed,
-  model_curve_cap, required_accel, turn_accel_cap, turn_begin_m,
+  FLOOR_TURN_MS, TARGET_TURN_MS, TURN_DECEL_MIN, TurnSpeedCap, curve_target_speed,
+  jerk_limit_cap, model_curve_cap, required_accel, turn_accel_cap, turn_begin_m,
+  turn_hold_cap,
 )
 
 _KEYS = Path(__file__).resolve().parents[3] / 'common' / 'params_keys.h'
@@ -145,4 +146,123 @@ def test_fifty_kph_approach_reaches_turn_speed():
 def test_map_curve_cap_removed():
   import openpilot.selfdrive.nav_assist.speed.decel as decel
   assert not hasattr(decel, 'map_curve_cap')
+
+
+def _advance(sm, clock, dist, v_kph, gas=False, blinker=True):
+  sm['carState'].vEgo = v_kph / 3.6
+  sm['carState'].gasPressed = gas
+  sm['carState'].rightBlinker = blinker
+  sm['navInstruction'].maneuverDistance = dist
+  sm.logMonoTime = {'navInstruction': int(clock['t'] * 1e9), 'carState': int(clock['t'] * 1e9)}
+  sm['modelV2'].velocity.x = [v_kph / 3.6]
+  return sm
+
+
+def test_hold_cap_stays_on_at_turn_speed_and_floors_at_12():
+  assert turn_hold_cap(TARGET_TURN_MS, 30.0) == 0.0
+  assert turn_hold_cap(TARGET_TURN_MS - 0.2, 10.0) == 0.0
+  assert turn_hold_cap(FLOOR_TURN_MS, 20.0) is None
+  assert turn_hold_cap(FLOOR_TURN_MS - 0.2, 20.0) is None
+  assert turn_hold_cap(TARGET_TURN_MS + 0.2, -6.0) is None
+
+
+def test_jerk_limit_ramps_in_and_out():
+  first = jerk_limit_cap(None, -1.3, 0.05)
+  assert first is not None and first == -0.05
+  released = jerk_limit_cap(-0.05, None, 0.05)
+  assert released is not None and released > -0.05
+
+
+def test_ten_second_turn_approach_does_not_chatter():
+  clock = {'t': 5.0}
+  capper = TurnSpeedCap(_Params(True), clock=lambda: clock['t'])
+  v = 50.0 / 3.6
+  dist = 160.0
+  dt = 0.05
+  reached_t = None
+  cmds = []
+  hold_cmds = []
+  hold_speeds = []
+  min_kph = v * 3.6
+  while clock['t'] < 50.0 and (reached_t is None or clock['t'] - reached_t <= 10.0):
+    sm = _advance(_sm(v_kph=v * 3.6, dist=dist), clock, dist, v * 3.6)
+    cap = capper.cap(sm)
+    accel = 0.4 if cap is None else min(0.4, cap)
+    holding = capper._holding
+    v = max(0.0, v + accel * dt)
+    dist -= v * dt
+    clock['t'] += dt
+    min_kph = min(min_kph, v * 3.6)
+    if reached_t is None and v * 3.6 <= 18.0:
+      reached_t = clock['t']
+    elif reached_t is not None and clock['t'] - reached_t <= 10.0:
+      cmds.append(accel)
+      if holding:
+        hold_cmds.append(accel)
+        hold_speeds.append(v * 3.6)
+  assert reached_t is not None
+  assert len(cmds) >= int(9.0 / dt)
+  sign_changes = 0
+  prev = None
+  for accel in cmds:
+    sign = 0 if abs(accel) < 1e-3 else (1 if accel > 0.0 else -1)
+    if prev is not None and sign != 0 and prev != 0 and sign != prev:
+      sign_changes += 1
+    if sign != 0:
+      prev = sign
+  assert sign_changes <= 1
+  assert hold_cmds and max(hold_cmds) <= 0.05
+  assert min(cmds) >= TURN_DECEL_MIN - 1e-6
+  assert min_kph >= 12.0 - 0.2
+  assert min(hold_speeds) >= 16.0
+  assert max(hold_speeds) <= 20.5
+
+
+def test_floor_does_not_slow_below_12_kph():
+  clock = {'t': 5.0}
+  capper = TurnSpeedCap(_Params(True), clock=lambda: clock['t'])
+  # Enter the window above the floor, then drop through 12 km/h.
+  sm = _advance(_sm(v_kph=40.0, dist=90.0), clock, 90.0, 40.0)
+  assert capper.cap(sm) is not None
+  clock['t'] += 0.05
+  sm = _advance(sm, clock, 50.0, 11.5)
+  cap = None
+  for dist in (48.0, 46.0, 44.0, 42.0):
+    clock['t'] += 0.05
+    sm = _advance(sm, clock, dist, 11.5)
+    cap = capper.cap(sm)
+  # Jerk may still be easing a previous brake out; it must not keep slowing.
+  assert cap is None or cap >= -0.05
+  sharp = SimpleNamespace(
+    position=SimpleNamespace(t=[1.0, 2.0]),
+    velocity=SimpleNamespace(x=[11.5 / 3.6, 11.5 / 3.6]),
+    orientationRate=SimpleNamespace(z=[0.4, 0.4]),
+  )
+  clock['t'] += 0.05
+  sm = _advance(_sm(v_kph=11.5, dist=40.0, blinker=False), clock, 40.0, 11.5, blinker=False)
+  sm['modelV2'] = sharp
+  curve = TurnSpeedCap(_Params(True), clock=lambda: clock['t'])
+  cap = curve.cap(sm)
+  assert cap is None or cap >= 0.0
+
+
+def test_gas_cancel_resets_on_the_next_maneuver():
+  clock = {'t': 5.0}
+  gas = TurnSpeedCap(_Params(True), clock=lambda: clock['t'])
+  sm = _advance(_sm(v_kph=40.0, dist=90.0, gas=True), clock, 90.0, 40.0, gas=True)
+  assert gas.cap(sm) is None
+  clock['t'] += 0.05
+  sm = _advance(sm, clock, 70.0, 40.0, gas=False)
+  assert gas.cap(sm) is None
+  # Same-direction next turn: distance jumps back up.
+  clock['t'] += 0.05
+  sm = _advance(sm, clock, 120.0, 40.0, gas=False)
+  resumed = None
+  for dist in (118.0, 110.0, 100.0, 90.0):
+    clock['t'] += 0.05
+    sm = _advance(sm, clock, dist, 40.0, gas=False)
+    resumed = gas.cap(sm)
+    if resumed is not None:
+      break
+  assert resumed is not None and resumed < 0.0
 
