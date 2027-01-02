@@ -104,6 +104,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"NavTurnAssistEnabled", {PERSISTENT, BOOL, "1"}},  // nav turn/ramp steering assist; default ON
     {"NavBlinkerYieldEnabled", {PERSISTENT, BOOL, "1"}},  // low-speed blinker yield; default ON
     {"NavBlinkerLaneChangeEnabled", {PERSISTENT, BOOL, "1"}},  // driver-blinker nudgeless lane change; default ON
+    {"NavTurnSpeedEnabled", {PERSISTENT, BOOL, "1"}},  // nav turn and sharp-curve speed cap; default ON
     {"NetworkMetered", {PERSISTENT, BOOL}},
     {"ObdMultiplexingChanged", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION | CLEAR_ON_OFFROAD_TRANSITION, BOOL}},
     {"ObdMultiplexingEnabled", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION | CLEAR_ON_OFFROAD_TRANSITION, BOOL}},

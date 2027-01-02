@@ -22,6 +22,7 @@ Every production hook line outside this package contains the text `nav_assist`, 
 | `controls/lib/desire_helper.py` | optional `request`; abort; nudgeless torque |
 | `modeld/modeld.py` | `modeld_hook.make_lane_change_controller` |
 | `controls/controlsd.py` | `controlsd_hook.NavTurnAssistHook` before `clip_curvature` |
+| `controls/lib/longitudinal_planner.py` | `longitudinal_hook.NavLongitudinalHook` after candidate min |
 | `navigation/navd.py` | `navd_hook.NavdExtension`; official Mapbox block stays |
 | `navigation/mapsd.py` | `mapsd_hook.open_map_tiles` |
 | `ui/ui_state.py` | `navLaneHintContext` topic |

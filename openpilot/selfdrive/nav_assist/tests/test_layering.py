@@ -98,6 +98,7 @@ LAYER_ALLOW = {
   'hint': {'common'},
   'turn': {'common'},
   'alc': {'common', 'hint'},
+  'speed': {'common'},
   'ui': {'common', 'hint', 'routing', 'alc'},
 }
 
@@ -136,6 +137,7 @@ HOOK_FILES = {
   'openpilot/selfdrive/controls/lib/desire_helper.py',
   'openpilot/selfdrive/modeld/modeld.py',
   'openpilot/selfdrive/controls/controlsd.py',
+  'openpilot/selfdrive/controls/lib/longitudinal_planner.py',
   'openpilot/selfdrive/navigation/navd.py',
   'openpilot/selfdrive/navigation/mapsd.py',
   'openpilot/selfdrive/ui/ui_state.py',
