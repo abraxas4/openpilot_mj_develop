@@ -102,6 +102,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     // ALC: nav exit/fork/turn hint raises a virtual blinker; the car starts the change itself when all gates pass (no real lamps). Default/boot OFF.
     {"AutoLaneChangeEnabled", {CLEAR_ON_MANAGER_START, BOOL, "0"}},
     {"NavTurnAssistEnabled", {PERSISTENT, BOOL, "1"}},  // nav turn/ramp steering assist; default ON
+    {"NavBlinkerYieldEnabled", {PERSISTENT, BOOL, "1"}},  // low-speed blinker yield; default ON
     {"NetworkMetered", {PERSISTENT, BOOL}},
     {"ObdMultiplexingChanged", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION | CLEAR_ON_OFFROAD_TRANSITION, BOOL}},
     {"ObdMultiplexingEnabled", {CLEAR_ON_MANAGER_START | CLEAR_ON_ONROAD_TRANSITION | CLEAR_ON_OFFROAD_TRANSITION, BOOL}},

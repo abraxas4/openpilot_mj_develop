@@ -20,6 +20,10 @@ DESCRIPTIONS = {
     "Follow the route's own turns, complex curves, and exit loops. Stronger at low speed. " +
     "The driver keeps the wheel. Default on."
   ),
+  'nav_blinker_yield': tr_noop(
+    "Below 25 km/h, if you signal and steer that way, do not fight you with opposite curvature. " +
+    "Lateral stays on. Default on."
+  ),
   'nav_destination': tr_noop(
     "Open the destination menu: Korean address search, latitude/longitude, favorites, and save/clear. " +
     "Same menu as the onroad NAV icon. Needs KakaoRestApiKey (preferred) or MapboxToken for address search."
@@ -35,6 +39,13 @@ def _nav_turn_assist_enabled(params) -> bool:
     return bool(params.get_bool("NavTurnAssistEnabled"))
   except Exception:
     return True
+
+
+def _param_bool(params, key: str, default: bool) -> bool:
+  try:
+    return bool(params.get_bool(key))
+  except Exception:
+    return default
 
 
 class NavSettingsSection:
@@ -58,6 +69,12 @@ class NavSettingsSection:
       initial_state=_nav_turn_assist_enabled(self._params),
       callback=self._on_nav_turn_assist_enabled,
     )
+    self._nav_blinker_yield_toggle = toggle_item(
+      lambda: tr("Blinker Yield"),
+      description=lambda: tr(DESCRIPTIONS["nav_blinker_yield"]),
+      initial_state=_param_bool(self._params, "NavBlinkerYieldEnabled", True),
+      callback=self._on_nav_blinker_yield_enabled,
+    )
     self._nav_destination = nav_destination_item(
       lambda: tr("Destination"),
       description=lambda: tr(DESCRIPTIONS["nav_destination"]),
@@ -72,6 +89,7 @@ class NavSettingsSection:
       self._navigation_toggle,
       self._nav_lateral_assist_toggle,
       self._nav_turn_assist_toggle,
+      self._nav_blinker_yield_toggle,
       self._nav_destination,
       self._always_wide_road_cam_toggle,
     )
@@ -80,10 +98,12 @@ class NavSettingsSection:
     for item in (self._navigation_toggle, self._nav_lateral_assist_toggle, self._nav_destination):
       item.set_visible(not is_release)
     self._nav_turn_assist_toggle.set_visible(True)
+    self._nav_blinker_yield_toggle.set_visible(True)
     self._nav_destination.action_item.refresh()
     self._navigation_toggle.action_item.set_state(self._params.get_bool("NavigationEnabled"))
     self._nav_lateral_assist_toggle.action_item.set_state(self._params.get_bool("NavLateralAssistEnabled"))
     self._nav_turn_assist_toggle.action_item.set_state(_nav_turn_assist_enabled(self._params))
+    self._nav_blinker_yield_toggle.action_item.set_state(_param_bool(self._params, "NavBlinkerYieldEnabled", True))
     self._always_wide_road_cam_toggle.set_visible(True)
     self._always_wide_road_cam_toggle.action_item.set_state(always_wide_road_cam_enabled(self._params))
 
@@ -95,6 +115,9 @@ class NavSettingsSection:
 
   def _on_nav_turn_assist_enabled(self, state: bool):
     self._params.put_bool("NavTurnAssistEnabled", state, block=True)
+
+  def _on_nav_blinker_yield_enabled(self, state: bool):
+    self._params.put_bool("NavBlinkerYieldEnabled", state, block=True)
 
   def _on_always_wide_road_cam(self, state: bool):
     self._params.put_bool("AlwaysWideRoadCam", state, block=True)

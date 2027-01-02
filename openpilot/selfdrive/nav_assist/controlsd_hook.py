@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.nav_assist.turn.assist import NavTurnAssist
+from openpilot.selfdrive.nav_assist.turn.blinker_yield import BlinkerYield
 
 NAV_TURN_SERVICES = ('navInstruction', 'navRoute', 'gpsLocation', 'gpsLocationExternal')
 
@@ -10,11 +11,17 @@ NAV_TURN_SERVICES = ('navInstruction', 'navRoute', 'gpsLocation', 'gpsLocationEx
 class NavTurnAssistHook:
   def __init__(self, params, CP):
     self._assist = NavTurnAssist(params, CP)
+    self._yield = BlinkerYield(params)
     self._latched = False
     self._failed_logged = False
 
   def apply(self, k_in, CS, sm, curvature, VM, lp, lat_delay, active):
     k_in = float(k_in)
+    k_trn = self._apply_trn(k_in, CS, sm, curvature, VM, lp, lat_delay, active)
+    # Chain: TRN, then blinker yield. Lane-center guard inserts between them.
+    return self._yield.apply(k_trn, CS, sm, curvature, active)
+
+  def _apply_trn(self, k_in, CS, sm, curvature, VM, lp, lat_delay, active):
     if self._latched:
       try:
         return self._assist.fail_fade(k_in)
