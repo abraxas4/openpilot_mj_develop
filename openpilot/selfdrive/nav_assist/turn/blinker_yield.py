@@ -5,10 +5,9 @@ from openpilot.cereal import log
 from openpilot.common.realtime import DT_CTRL
 from openpilot.common.swaglog import cloudlog
 
-YIELD_SPEED_MS = 25.0 / 3.6
+YIELD_SPEED_MS = 32.0 / 3.6
 FADE_S = 0.5
-TORQUE_MIN = 40.0
-ANGLE_MIN_DEG = 3.0
+TORQUE_MIN = 80.0
 PARAM_CACHE_FRAMES = 100
 
 LaneChangeState = log.LaneChangeState
@@ -21,18 +20,16 @@ def blinker_side(left: bool, right: bool) -> int:
   return -1 if left else 1
 
 
-def driver_steers_toward(side: int, torque: float, pressed: bool, angle_deg: float) -> bool:
-  """True when the driver is steering toward the blinker side.
+def driver_steers_toward(side: int, torque: float) -> bool:
+  """True only while driver torque toward the blinker is at least 80.
 
-  Positive steering torque and positive steering angle are left.
+  Positive steering torque is left. Steering angle is ignored: after a turn the
+  wheel can stay past 3 deg with the driver's hands off.
   """
   if side == 0:
     return False
-  toward_torque = (side > 0 and torque < 0.0) or (side < 0 and torque > 0.0)
-  toward_angle = (side > 0 and angle_deg < 0.0) or (side < 0 and angle_deg > 0.0)
-  if pressed and toward_torque and abs(torque) >= TORQUE_MIN:
-    return True
-  return toward_angle and abs(angle_deg) >= ANGLE_MIN_DEG
+  toward = (side > 0 and torque <= -TORQUE_MIN) or (side < 0 and torque >= TORQUE_MIN)
+  return toward
 
 
 def limit_opposing_curvature(k_des: float, k_car: float, side: int) -> float:
@@ -91,12 +88,7 @@ class BlinkerYield:
       side != 0
       and v_ego < YIELD_SPEED_MS
       and not lane_change_active(sm)
-      and driver_steers_toward(
-        side,
-        float(getattr(CS, 'steeringTorque', 0.0)),
-        bool(getattr(CS, 'steeringPressed', False)),
-        float(getattr(CS, 'steeringAngleDeg', 0.0)),
-      )
+      and driver_steers_toward(side, float(getattr(CS, 'steeringTorque', 0.0)))
     )
     if yielding:
       k_car = float(curvature)
@@ -106,8 +98,12 @@ class BlinkerYield:
       return held
 
     if self._fade <= 0.0:
+      self._held = k_in
       return k_in
     self._fade = max(0.0, self._fade - self._dt / FADE_S)
+    if self._fade <= 0.0:
+      self._held = k_in
+      return k_in
     return k_in + self._fade * (self._held - k_in)
 
   def _read_params(self) -> None:
